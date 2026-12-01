@@ -1,0 +1,399 @@
+<script lang="ts">
+  // Contenido de un perfil: activar, quitar, elegir versión y buscar/aplicar actualizaciones.
+  import Icon from "./Icon.svelte";
+  import { api, modIconUrl, type ContentItem, type ContentKind, type ContentUpdate, type Profile, type VersionOpt } from "$lib/api";
+  import { store } from "$lib/store.svelte";
+
+  // `kind` = pestaña abierta (Mods · Resource packs · Shaders); ProfileView la usa para que
+  // "Agregar contenido" abra Explorar en el mismo tipo.
+  let { p, kind = $bindable("mod") }: { p: Profile; kind?: ContentKind } = $props();
+
+  const KIND_LABEL: Record<string, string> = { mod: "Mod", resourcepack: "Resource pack", shader: "Shader" };
+  const KIND_TABS: { key: ContentKind; label: string }[] = [
+    { key: "mod", label: "Mods" },
+    { key: "resourcepack", label: "Resource packs" },
+    { key: "shader", label: "Shaders" },
+  ];
+  // Vanilla solo admite resource packs.
+  const tabs = $derived(p.loader === "vanilla" ? KIND_TABS.filter((t) => t.key === "resourcepack") : KIND_TABS);
+  const EMPTY: Record<ContentKind, string> = {
+    mod: "Todavía no tiene mods. Buscalos en Explorar: las dependencias se instalan solas.",
+    resourcepack: "Todavía no tiene resource packs.",
+    shader: "Todavía no tiene shaders. Para usarlos hace falta el mod Iris.",
+  };
+  const count = (k: ContentKind) => items.filter((i) => i.kind === k).length;
+  const pendingOf = (k: ContentKind) => (updates ? items.filter((i) => i.kind === k && updates![i.projectId] && !updates![i.projectId].blocked).length : 0);
+  const CHANNEL: Record<string, string> = { beta: "Beta", alpha: "Alfa" };
+
+  let items = $state<ContentItem[]>([]);
+  let updates = $state<Record<string, ContentUpdate> | null>(null);
+  let checking = $state(false);
+  let busy = $state<Record<string, boolean>>({});
+  let applyingAll = $state(false);
+  let note = $state<string | null>(null);
+  let filter = $state("");
+
+  // Menú de versiones (uno abierto a la vez)
+  let menuFor = $state<string | null>(null);
+  let versions = $state<Record<string, VersionOpt[] | "error">>({});
+  /** "Mostrar todas": también las versiones publicadas para otras versiones de Minecraft. */
+  let showAll = $state(false);
+  const vkey = (projectId: string) => `${projectId}:${showAll ? "all" : "mc"}`;
+
+  async function loadVersions(projectId: string) {
+    const k = vkey(projectId);
+    if (versions[k] && versions[k] !== "error") return;
+    try {
+      versions[k] = await api.contentVersions(p.id, projectId, showAll);
+    } catch {
+      versions[k] = "error";
+    }
+  }
+
+  async function toggleAll(projectId: string) {
+    showAll = !showAll;
+    await loadVersions(projectId);
+  }
+
+  // Todo lo de abajo es de la pestaña abierta.
+  const ofKind = $derived(items.filter((i) => i.kind === kind));
+  const list = $derived(ofKind.filter((i) => !filter.trim() || i.title.toLowerCase().includes(filter.trim().toLowerCase())));
+  // Las bloqueadas (ninguna versión más nueva anda con los demás mods) no cuentan como pendientes.
+  const pending = $derived(updates ? ofKind.filter((i) => updates![i.projectId] && !updates![i.projectId].blocked) : []);
+  const blockedCount = $derived(updates ? ofKind.filter((i) => updates![i.projectId]?.blocked).length : 0);
+  const stable = $derived(pending.filter((i) => updates![i.projectId].channel === "release"));
+
+  async function load(first = false) {
+    items = await api.contentList(p.id);
+    // Al abrir el perfil: la primera pestaña que tenga algo (o la única, en Vanilla).
+    if (first || !tabs.some((t) => t.key === kind)) kind = tabs.find((t) => count(t.key) > 0)?.key ?? tabs[0].key;
+    // Lo que trajo un modpack (sin título real, ícono ni versión) o lo instalado antes de que
+    // existieran autor y fecha se completa una vez desde Modrinth.
+    if (items.some((i) => !i.versionNumber || !i.author || !i.published)) {
+      try {
+        items = await api.contentEnrich(p.id);
+      } catch {
+        /* sin conexión: quedan vacíos */
+      }
+    }
+  }
+
+  const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  /** 2026-09-15 → "15 sep 2026" */
+  function fecha(d: string | null): string {
+    if (!d) return "";
+    const [y, m, day] = d.split("-");
+    return `${Number(day)} ${MONTHS[Number(m) - 1] ?? ""} ${y}`;
+  }
+  $effect(() => {
+    void p.id;
+    updates = null;
+    checkedAt = null;
+    load(true).then(() => {
+      if (items.length) check();
+    });
+  });
+
+  /** Al entrar se pide sin forzar: si la última comprobación es reciente (6 h) vuelve lo
+   *  guardado al instante; si no, consulta Modrinth en segundo plano. El botón fuerza. */
+  let checkedAt = $state<number | null>(null);
+  async function check(force = false) {
+    const id = p.id;
+    checking = true;
+    if (force) note = null;
+    try {
+      const c = await api.contentCheckUpdates(id, force);
+      if (id !== p.id) return; // se cambió de perfil mientras tanto
+      updates = Object.fromEntries(c.updates.map((u) => [u.projectId, u]));
+      checkedAt = c.checkedAt;
+    } catch (e) {
+      // Sola (sin red) no molesta con un aviso; a pedido sí.
+      if (force) store.banner = { kind: "warn", text: String(e) };
+    } finally {
+      checking = false;
+    }
+  }
+
+  /** "hace 5 min", "hace 2 h"… para la última comprobación. */
+  function hace(ms: number): string {
+    const s = (Date.now() - ms) / 1000;
+    if (s < 90) return "recién";
+    if (s < 3600) return `hace ${Math.round(s / 60)} min`;
+    if (s < 86400) return `hace ${Math.round(s / 3600)} h`;
+    return `hace ${Math.round(s / 86400)} d`;
+  }
+
+  /** `strict` = actualización ofrecida: si ahora choca (por algo que cambió después de comprobar), no se aplica. */
+  async function setVersion(it: ContentItem, versionId: string, strict = false) {
+    menuFor = null;
+    if (versionId === it.versionId) return;
+    busy[it.projectId] = true;
+    const prev = { id: it.versionId, number: it.versionNumber };
+    try {
+      const res = await api.contentSetVersion(p.id, it.projectId, versionId, strict);
+      if (res.added.length) note = `${it.title} necesitaba ${res.added.join(", ")}: se instaló también.`;
+      if (res.warning) {
+        store.banner = {
+          kind: "warn",
+          text: `${res.warning}. Puede que el juego no arranque.`,
+          // Volver a la versión que estaba antes del cambio.
+          action: {
+            label: `Revertir a ${prev.number}`,
+            run: async () => {
+              const cur = items.find((i) => i.projectId === it.projectId);
+              if (cur) await setVersion(cur, prev.id);
+            },
+          },
+        };
+      }
+      if (updates) {
+        const u = updates[it.projectId];
+        if (u && u.versionId === versionId) delete updates[it.projectId];
+      }
+      for (const k of Object.keys(versions)) if (k.startsWith(it.projectId + ":")) delete versions[k];
+      await load();
+    } catch (e) {
+      store.banner = { kind: "warn", text: strict ? `${it.title} no se actualizó: ${e}. No se tocó nada.` : String(e) };
+    } finally {
+      busy[it.projectId] = false;
+    }
+  }
+
+  /** Una por una y en modo estricto: cada una se revisa contra lo que quedó después de las
+   *  anteriores. Las que chocan se saltean (no se instalan) y se dice por qué. */
+  async function updateAll() {
+    applyingAll = true;
+    let ok = 0;
+    const skipped: string[] = [];
+    for (const it of stable) {
+      const u = updates?.[it.projectId];
+      if (!u) continue;
+      busy[it.projectId] = true;
+      try {
+        await api.contentSetVersion(p.id, it.projectId, u.versionId, true);
+        if (updates) delete updates[it.projectId];
+        ok++;
+      } catch (e) {
+        skipped.push(`${it.title} (${e})`);
+      } finally {
+        busy[it.projectId] = false;
+      }
+    }
+    applyingAll = false;
+    note = ok ? `${ok} ${ok === 1 ? "actualizado" : "actualizados"}.` : null;
+    if (skipped.length) store.banner = { kind: "warn", text: `No se actualizaron para no romper el perfil: ${skipped.join("; ")}.` };
+    await load();
+    // Lo que quedó cambió: volver a comprobar contra el estado nuevo.
+    if (ok) check(true);
+  }
+
+  async function openMenu(it: ContentItem) {
+    if (menuFor === it.projectId) {
+      menuFor = null;
+      return;
+    }
+    menuFor = it.projectId;
+    await loadVersions(it.projectId);
+  }
+
+  async function toggle(it: ContentItem) {
+    try {
+      await api.contentToggle(p.id, it.projectId, !it.enabled);
+    } catch (e) {
+      store.banner = { kind: "warn", text: String(e) };
+    }
+    await load();
+  }
+
+  async function remove(it: ContentItem) {
+    try {
+      await api.contentRemove(p.id, it.projectId);
+      if (updates) delete updates[it.projectId];
+    } catch (e) {
+      store.banner = { kind: "warn", text: String(e) };
+    }
+    await load();
+  }
+
+  function onWindowClick(e: MouseEvent) {
+    if (menuFor && !(e.target as Element).closest(".vsel")) menuFor = null;
+  }
+  function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape") menuFor = null;
+  }
+</script>
+
+<svelte:window onclick={onWindowClick} onkeydown={onKey} />
+
+<div class="bar">
+  <div class="h-segment kinds" role="tablist">
+    {#each tabs as t (t.key)}
+      <button class="h-segment-btn" class:active={kind === t.key} role="tab" aria-selected={kind === t.key} onclick={() => { kind = t.key; note = null; }}>
+        {t.label}<span class="n">{count(t.key)}</span>{#if pendingOf(t.key)}<span class="h-led" title="{pendingOf(t.key)} con actualización"></span>{/if}
+      </button>
+    {/each}
+  </div>
+  <div class="spacer"></div>
+  {#if items.length}
+    <label class="h-search"><Icon name="search" size={13} /><input placeholder="Buscar en el perfil" bind:value={filter} /></label>
+    {#if checkedAt && !checking}<span class="checked" title="Se vuelve a comprobar solo cada 6 horas">Revisado {hace(checkedAt)}</span>{/if}
+    <button class="btn-txt" disabled={checking || applyingAll} onclick={() => check(true)} title="Consultar Modrinth ahora">
+      <Icon name="refresh" size={13} stroke={2} />{checking ? "Buscando…" : "Buscar actualizaciones"}
+    </button>
+  {/if}
+</div>
+
+{#if ofKind.length === 0}
+  <p class="sub">
+    {p.loader === "vanilla" ? "Este perfil es Vanilla: se le pueden agregar resource packs. Para mods y shaders, creá un perfil con Fabric." : EMPTY[kind]}
+  </p>
+{:else}
+  <!-- Con la comprobación automática, "todo al día" lo dice el "Revisado hace…" de arriba. -->
+  {#if updates && (pending.length || blockedCount)}
+    <div class="upd-row" class:quiet={pending.length === 0}>
+      <span class="h-led" class:off={pending.length === 0}></span>
+      {#if pending.length === 0}
+        <span>{blockedCount ? "No hay actualizaciones que anden con tus mods." : "Todo al día."}</span>
+      {:else}
+        <span>
+          <b>{pending.length} {pending.length === 1 ? "actualización" : "actualizaciones"}</b>
+          <span class="muted"> · {pending.slice(0, 3).map((i) => i.title).join(", ")}{pending.length > 3 ? ` y ${pending.length - 3} más` : ""}</span>
+        </span>
+        {#if blockedCount}<span class="blk">{blockedCount} sin versión compatible</span>{/if}
+        <span class="spacer"></span>
+        {#if stable.length}
+          <button class="btn-txt" disabled={applyingAll} onclick={updateAll}>
+            {applyingAll ? "Actualizando…" : stable.length === pending.length ? "Actualizar todo" : `Actualizar estables (${stable.length})`}
+          </button>
+        {/if}
+      {/if}
+    </div>
+  {/if}
+  {#if note}<p class="note">{note}</p>{/if}
+
+  <div class="head lbl"><span></span><span>Nombre</span><span>Autor</span><span>Versión</span><span>Publicada</span><span></span><span></span></div>
+  <div class="mods">
+    {#each list as it (it.projectId)}
+      {@const up = updates?.[it.projectId]}
+      <div class="mod" class:off={!it.enabled} class:busy={busy[it.projectId]}>
+        {#if it.iconUrl}<img class="mico" src={modIconUrl(it.projectId, it.iconUrl)} alt="" loading="lazy" />{:else}<div class="pico" style="--s:34px;--h:{(it.title.charCodeAt(0) * 37) % 360}">{it.title[0]}</div>{/if}
+        <div class="mname">
+          <div class="t">
+            <span>{it.title}</span>
+            <button class="web" title="Ver en Modrinth" aria-label="Ver {it.title} en Modrinth" onclick={() => api.openModrinth(it.projectId)}><Icon name="external" size={12} /></button>
+          </div>
+          {#if up?.blocked}
+            <div class="mod-blk" title="La más nueva ({up.blocked}). Quark no la ofrece para no romper el perfil.">
+              <Icon name="warn" size={12} />Sin actualización compatible
+            </div>
+          {:else if up}
+            <button class="mod-up" disabled={busy[it.projectId]} onclick={() => setVersion(it, up.versionId, true)} title={up.skipped ? `Actualizar a ${up.versionNumber}. Se salteó la ${up.skipped}.` : `Actualizar a ${up.versionNumber}`}>
+              <span class="h-led"></span>{busy[it.projectId] ? "Actualizando…" : `Actualizar a ${up.versionNumber}`}
+              {#if CHANNEL[up.channel]}<span class="chan">{CHANNEL[up.channel]}</span>{/if}
+            </button>
+          {:else}
+            <div class="sub small">{KIND_LABEL[it.kind] ?? it.kind}{it.dependency ? " · dependencia" : ""}</div>
+          {/if}
+        </div>
+
+        <span class="cell author" title={it.author ?? ""}>{it.author ?? "—"}</span>
+
+        <div class="h-select compact vsel">
+          <button class="h-select-btn" class:open={menuFor === it.projectId} disabled={busy[it.projectId]} onclick={() => openMenu(it)} title="Elegir versión">
+            <span class="vtxt">{busy[it.projectId] && !up ? "Cambiando…" : it.versionNumber}</span>
+            <span class="h-select-chev"><Icon name="chev" size={12} /></span>
+          </button>
+          {#if menuFor === it.projectId}
+            <div class="h-select-menu vmenu" role="listbox">
+              <div class="vlist">
+                {#if !versions[vkey(it.projectId)]}
+                  <p class="sub pad">Cargando versiones…</p>
+                {:else if versions[vkey(it.projectId)] === "error"}
+                  <p class="sub pad">No se pudo consultar Modrinth.</p>
+                {:else}
+                  {@const vs = versions[vkey(it.projectId)] as VersionOpt[]}
+                  {#each vs as v (v.id)}
+                    <button class="h-select-opt" class:active={v.id === it.versionId} class:other={!v.compatible} role="option" aria-selected={v.id === it.versionId}
+                      title={v.compatible ? "" : `Publicada para Minecraft ${v.gameVersions.join(", ")}: puede no andar en ${p.mcVersion}`}
+                      onclick={() => setVersion(it, v.id)}>
+                      <span class="vnum">{v.versionNumber}</span>
+                      {#if !v.compatible}<span class="mcv">MC {v.gameVersions[v.gameVersions.length - 1] ?? "?"}</span>{:else if CHANNEL[v.channel]}<span class="chan">{CHANNEL[v.channel]}</span>{:else}<span></span>{/if}
+                      <span class="vdate">{v.date}</span>
+                      {#if v.id === it.versionId}<Icon name="check" size={13} />{:else}<span></span>{/if}
+                    </button>
+                  {:else}
+                    <p class="sub pad">{showAll ? "Modrinth no tiene versiones para Fabric." : `No hay otras versiones para ${p.mcVersion}.`}</p>
+                  {/each}
+                {/if}
+              </div>
+              <button class="vall" onclick={() => toggleAll(it.projectId)}>
+                {showAll ? `Solo las de Minecraft ${p.mcVersion}` : "Mostrar todas las versiones"}
+              </button>
+            </div>
+          {/if}
+        </div>
+
+        <span class="cell date" title={it.published ?? ""}>{fecha(it.published) || "—"}</span>
+        <button class="h-toggle" role="switch" aria-checked={it.enabled} aria-label="Activar {it.title}" onclick={() => toggle(it)}></button>
+        <button class="h-ghost-icon del" title="Quitar" aria-label="Quitar {it.title}" onclick={() => remove(it)}><Icon name="trash" size={15} /></button>
+      </div>
+    {/each}
+  </div>
+{/if}
+
+<style>
+  .bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+  .bar .h-search { flex: 0 1 220px; padding: 5px 11px; }
+  .checked { font-family: var(--font-hud); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .kinds { flex: none; grid-auto-columns: auto; }
+  .kinds .h-segment-btn { padding: 6px 13px; font-size: 12px; display: inline-flex; align-items: center; gap: 7px; }
+  .kinds .n { font-family: var(--font-hud); font-size: 10px; opacity: .7; }
+  .kinds .h-led { width: 6px; height: 6px; }
+  .kinds .active .h-led { background: #fff; box-shadow: 0 0 6px rgba(255,255,255,.7); }
+  .bar .h-search input { font-size: 12px; }
+  .spacer { flex: 1; }
+  .upd-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 12px; border-radius: 12px; background: rgba(var(--accent-rgb), .08); border: 1px solid rgba(var(--accent-rgb), .25); font-size: 12px; }
+  .upd-row.quiet { background: rgba(255,255,255,.03); border-color: var(--line); color: var(--muted); }
+  .note { font-size: 12px; color: var(--accent-text); margin: -4px 0 10px; }
+
+  .head, .mod { display: grid; grid-template-columns: 34px minmax(130px, 1fr) minmax(70px, 120px) 180px 86px 36px 30px; align-items: center; gap: 12px; }
+  .cell { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .cell.date { font-family: var(--font-hud); font-size: 10.5px; }
+  .blk { font-size: 11px; color: #fde68a; }
+  .mod-blk { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: #fde68a; white-space: nowrap; overflow: hidden; }
+  .head { padding: 0 10px 6px; }
+  .mods { display: flex; flex-direction: column; gap: 2px; }
+  .mod { padding: 7px 10px; border-radius: var(--r-md); transition: opacity 140ms ease; }
+  .mod:hover { background: rgba(255,255,255,.035); }
+  .mod.off { opacity: .5; }
+  .mod.busy { opacity: .7; }
+  .mico { width: 34px; height: 34px; border-radius: 9px; object-fit: cover; background: rgba(255,255,255,.04); }
+  .mname { font-size: 12.5px; font-weight: 600; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .t { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .t span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .web { width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border-radius: 6px; color: var(--muted); opacity: 0; transition: opacity 140ms ease; flex: none; }
+  .mod:hover .web, .web:focus-visible { opacity: 1; }
+  .web:hover { color: var(--accent-text); background: rgba(255,255,255,.06); }
+  .small { font-size: 11px; font-weight: 400; }
+  .mod-up { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--accent-text); padding: 0; align-self: flex-start; white-space: nowrap; max-width: 100%; overflow: hidden; }
+  .mod-up .h-led, .mod-up .chan { flex: none; }
+  .mod-up:hover:not(:disabled) { text-decoration: underline; }
+  .mod-up .h-led { width: 6px; height: 6px; }
+  .chan { font-size: 9.5px; font-weight: 700; padding: 0 6px; border-radius: var(--r-pill); color: #fde68a; background: rgba(245,184,75,.12); border: 1px solid rgba(245,184,75,.3); }
+
+  .vsel { min-width: 0; }
+  .vsel .h-select-btn { width: 100%; justify-content: space-between; }
+  .vtxt { font-family: var(--font-hud); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .vmenu { left: auto; right: 0; width: 360px; max-height: none; overflow: hidden; display: flex; flex-direction: column; padding: 5px; }
+  .vlist { max-height: 340px; overflow-y: auto; }
+  .vall { margin-top: 4px; padding: 8px 10px; border-top: 1px solid var(--line-soft); font-size: 11.5px; font-weight: 600; color: var(--accent-text); text-align: left; }
+  .vall:hover { background: rgba(255,255,255,.04); }
+  .other .vnum { color: var(--muted); }
+  .mcv { font-family: var(--font-hud); font-size: 9.5px; padding: 0 6px; border-radius: var(--r-pill); color: #fde68a; background: rgba(245,184,75,.1); border: 1px solid rgba(245,184,75,.28); white-space: nowrap; }
+  .vmenu .h-select-opt { display: grid; grid-template-columns: 1fr auto auto 14px; gap: 10px; }
+  .vnum { font-family: var(--font-hud); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+  .vdate { font-family: var(--font-hud); font-size: 10px; color: var(--muted); }
+  .pad { padding: 10px; }
+  .del { width: 28px; height: 28px; border-radius: 8px; opacity: 0; }
+  .mod:hover .del, .del:focus-visible { opacity: 1; }
+</style>

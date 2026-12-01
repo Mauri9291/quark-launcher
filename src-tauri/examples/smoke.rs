@@ -1,0 +1,74 @@
+//! Prueba de punta a punta (solo desarrollo): instala una versión en la carpeta real de datos
+//! de Quark, la lanza sin cuenta y la cierra al ver que cargó el render.
+//! Uso: cargo run --example smoke -- <versión> [fabric [proyecto-de-modrinth ...]]
+//! Ej.:  cargo run --example smoke -- 1.21.10 fabric sodium modmenu
+
+use std::sync::Arc;
+use quark_lib::mc::{fabric, install, launch, logxml::LogXml, modrinth, paths::Paths, profiles};
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let version = std::env::args().nth(1).unwrap_or_else(|| "1.21.10".into());
+    let root = std::path::PathBuf::from(std::env::var("APPDATA")?).join("com.mauri.quark");
+    let paths = Paths::new(root);
+    let client = quark_lib::mc::download::client();
+
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let loader = args.first().cloned().unwrap_or_else(|| "vanilla".into());
+    let lv = if loader == "fabric" { Some(fabric::latest_loader(&client, &version).await?) } else { None };
+    let mut p = profiles::create(&paths, &format!("smoke {version} {loader}"), &version, &loader, lv.clone())?;
+    // QUARK_JAVA=temurin:21 | zulu | path:C:\...\java.exe   ·   QUARK_PRESET=optimized
+    if let Ok(j) = std::env::var("QUARK_JAVA") {
+        let (src, rest) = j.split_once(':').unwrap_or((j.as_str(), ""));
+        p.java_source = src.into();
+        if src == "path" { p.java_path = Some(rest.into()) } else { p.java_major = rest.parse().ok() }
+    }
+    if let Ok(pr) = std::env::var("QUARK_PRESET") {
+        p.java_preset = pr;
+    }
+    profiles::save(&paths, &p)?;
+    eprintln!("Perfil {} · {loader} {}", p.id, lv.unwrap_or_default());
+    let mr = modrinth::client();
+    for proj in args.iter().skip(1) {
+        let done = modrinth::install(&mr, &paths, &p.id, proj).await?;
+        eprintln!("Modrinth «{proj}»: instalado {done:?}");
+    }
+    let t0 = std::time::Instant::now();
+    let last = Arc::new(std::sync::Mutex::new(0u64));
+    let emit: install::Emit = Arc::new(move |ev: install::InstallEvent| {
+        let pr = ev.progress;
+        let mut l = last.lock().unwrap();
+        if ev.stage != "download" || pr.files_done == pr.files_total || pr.files_done >= *l + 500 {
+            *l = pr.files_done;
+            eprintln!("[{:>5.1}s] {} {}/{} archivos · {}/{} MB", t0.elapsed().as_secs_f32(), ev.stage, pr.files_done, pr.files_total, pr.bytes_done / 1048576, pr.bytes_total / 1048576);
+        }
+    });
+    let prep = install::prepare(&client, &paths, &p, emit).await?;
+    eprintln!("Instalado en {:.1}s. Java: {}", t0.elapsed().as_secs_f32(), prep.java.display());
+
+    let cmd = launch::build(&paths, &p, &prep, &launch::Auth::offline_dev("Player"));
+    if std::env::var("QUARK_ARGS").is_ok() { for a in &cmd.args { eprintln!("ARG {a}"); } }
+    let mut child = tokio::process::Command::new(&cmd.java)
+        .args(&cmd.args).current_dir(&cmd.cwd)
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut err = BufReader::new(child.stderr.take().unwrap()).lines();
+    let deadline = tokio::time::sleep(std::time::Duration::from_secs(120));
+    tokio::pin!(deadline);
+    let mut ok = false;
+    let mut xml = LogXml::default();
+    'outer: loop {
+        tokio::select! {
+            l = out.next_line() => match l? { Some(raw) => for l in xml.push(&raw) { println!("OUT {l}"); if l.contains("Backend library") || l.contains("Sound engine started") { ok = true; } if l.contains("Loading") && l.contains("mods") { eprintln!("{l}"); } if l.contains("Sound engine started") { break 'outer; } } None => break 'outer },
+            l = err.next_line() => if let Some(l) = l? { println!("ERR {l}"); },
+            _ = &mut deadline => { eprintln!("Tiempo agotado"); break; }
+            s = child.wait() => { eprintln!("El juego terminó solo: {s:?}"); break; }
+        }
+    }
+    let _ = child.kill().await;
+    profiles::delete(&paths, &p.id)?;
+    eprintln!("RESULTADO: {}", if ok { "OK, el juego arrancó" } else { "FALLÓ" });
+    Ok(())
+}

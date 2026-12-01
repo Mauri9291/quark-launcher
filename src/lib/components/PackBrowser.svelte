@@ -1,0 +1,172 @@
+<script lang="ts">
+  // Ventana de modpacks: populares de Modrinth (o búsqueda), importar .mrpack y la ficha.
+  import Icon from "./Icon.svelte";
+  import PackDetail from "./PackDetail.svelte";
+  import { api, type PackHit, type PackSummary } from "$lib/api";
+  import { compact } from "$lib/store.svelte";
+  import { onMount } from "svelte";
+
+  let { onback, onclose }: { onback: () => void; onclose: () => void } = $props();
+
+  let query = $state("");
+  let hits = $state<PackHit[]>([]);
+  let total = $state(0);
+  let loading = $state(false);
+  let error = $state<string | null>(null);
+  let open = $state<string | null>(null);
+  let file = $state<{ summary: PackSummary; token: string; name: string } | null>(null);
+  let fileInput = $state<HTMLInputElement>();
+  let fileBusy = $state(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let seq = 0;
+
+  async function load(reset: boolean) {
+    const my = ++seq;
+    loading = true;
+    error = null;
+    try {
+      const page = await api.modpackSearch(query, reset ? 0 : hits.length);
+      if (my !== seq) return;
+      hits = reset ? page.hits : [...hits, ...page.hits];
+      total = page.total;
+    } catch (e) {
+      if (my !== seq) return;
+      error = String(e);
+      if (reset) {
+        hits = [];
+        total = 0;
+      }
+    } finally {
+      if (my === seq) loading = false;
+    }
+  }
+
+  onMount(() => {
+    load(true);
+    return () => clearTimeout(timer);
+  });
+  function onInput() {
+    clearTimeout(timer);
+    timer = setTimeout(() => load(true), 350);
+  }
+
+  async function pickFile(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = "";
+    if (!f) return;
+    fileBusy = true;
+    error = null;
+    try {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      const r = await api.modpackFileSummary(btoa(bin));
+      file = { summary: r.summary, token: r.token, name: f.name };
+    } catch (err) {
+      error = String(err);
+    } finally {
+      fileBusy = false;
+    }
+  }
+
+  const loaderName = (l: string) => ({ fabric: "Fabric", forge: "Forge", neoforge: "NeoForge", quilt: "Quilt" })[l] ?? l;
+  const needs = (h: PackHit) => loaderName(h.loaders.find((l) => l !== "fabric") ?? "forge");
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && !open && !file) onclose();
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+{#if open || file}
+  <PackDetail projectId={open} file={file} onback={() => { open = null; file = null; }} {onclose} />
+{:else}
+  <div class="m-head">
+    <div class="head-l">
+      <button class="h-ghost-icon" aria-label="Volver" title="Volver" onclick={onback}><Icon name="back" size={15} /></button>
+      <div><span class="h-tag">NUEVO PERFIL</span><h2 id="np-title">Modpack</h2></div>
+    </div>
+    <button class="h-ghost-icon" aria-label="Cerrar" onclick={onclose}><Icon name="close" size={14} /></button>
+  </div>
+
+  <div class="bar">
+    <label class="h-search"><Icon name="search" size={14} /><input placeholder="Buscar modpacks en Modrinth" bind:value={query} oninput={onInput} /></label>
+    <div class="h-segment src">
+      <button class="h-segment-btn active">Modrinth</button>
+      <button class="h-segment-btn" disabled title="Llega cuando CurseForge apruebe la key">CurseForge · pronto</button>
+      <button class="h-segment-btn" disabled={fileBusy} onclick={() => fileInput?.click()}>{fileBusy ? "Leyendo…" : "Desde archivo"}</button>
+    </div>
+    <input bind:this={fileInput} type="file" accept=".mrpack" hidden onchange={pickFile} />
+  </div>
+
+  <div class="list-head">
+    <span class="lbl">{query.trim() ? "Resultados" : "Populares"}</span>
+    {#if total}<span class="h-readout dim">{compact(total)}</span>{/if}
+  </div>
+
+  <div class="list">
+    {#if error}
+      <div class="state">
+        <p class="err">{error}</p>
+        <button class="btn-txt" onclick={() => load(true)}><Icon name="refresh" size={13} />Reintentar</button>
+      </div>
+    {:else if !loading && hits.length === 0}
+      <div class="state"><p class="sub">No hay modpacks que coincidan con “{query}”.</p></div>
+    {/if}
+    {#each hits as h (h.projectId)}
+      <button class="row" class:off={!h.supported} onclick={() => (open = h.projectId)}>
+        {#if h.iconUrl}<img class="ico" src={h.iconUrl} alt="" loading="lazy" />{:else}<span class="pico" style="--s:46px;--h:{(h.title.charCodeAt(0) * 37) % 360}">{h.title[0]}</span>{/if}
+        <span class="meta">
+          <span class="t">{h.title}</span>
+          <span class="d">{h.description}</span>
+          <span class="chips">
+            {#each h.loaders as l (l)}<span class="src">{loaderName(l)}</span>{/each}
+            {#each h.mcVersions as v (v)}<span class="src">{v}</span>{/each}
+            {#if !h.supported}<span class="src warn">Necesita {needs(h)} · pronto</span>{/if}
+          </span>
+        </span>
+        <span class="side">
+          <span class="by">{h.author}</span>
+          <span class="h-readout"><span class="hot">{compact(h.downloads)}</span><span class="dim">DESCARGAS</span></span>
+        </span>
+      </button>
+    {/each}
+    {#if loading}
+      <p class="sub state">Cargando…</p>
+    {:else if !error && hits.length < total}
+      <button class="h-more" onclick={() => load(false)}>Ver más</button>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .head-l { display: flex; align-items: center; gap: 10px; }
+  .bar { display: flex; gap: 10px; align-items: center; }
+  .bar .h-search { flex: 1; padding: 7px 12px; }
+  .src.h-segment { flex: none; grid-auto-columns: auto; }
+  .src .h-segment-btn { padding: 7px 14px; font-size: 12px; }
+  .src .h-segment-btn:disabled { opacity: .4; cursor: default; }
+  .list-head { display: flex; align-items: center; gap: 8px; }
+  .lbl { font-family: var(--font-hud); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin: 0 -6px; padding: 0 6px; }
+  .row {
+    display: grid; grid-template-columns: 46px 1fr auto; gap: 14px; align-items: center; padding: 10px; border-radius: 12px; text-align: left;
+    border: 1px solid transparent; transition: background 120ms ease, border-color 120ms ease;
+  }
+  .row:hover { background: rgba(255,255,255,.04); border-color: var(--line-soft); }
+  .row.off .ico, .row.off .t { opacity: .6; }
+  .ico { width: 46px; height: 46px; border-radius: 12px; object-fit: cover; background: var(--bg-deep); box-shadow: 0 6px 14px rgba(0,0,0,.45); }
+  .meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .t { font-weight: 700; font-size: 13.5px; }
+  .d { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chips { display: flex; gap: 5px; flex-wrap: wrap; }
+  .src.warn { color: var(--signal-warn); border-color: rgba(245,184,75,.3); background: rgba(245,184,75,.08); }
+  .side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .by { font-size: 11.5px; color: var(--muted); }
+  .side .h-readout { gap: 6px; font-size: 9.5px; }
+  .state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 26px 0; text-align: center; }
+  .err { color: var(--signal-danger-text); font-size: 12.5px; }
+  .h-more { align-self: center; margin: 8px 0; }
+</style>

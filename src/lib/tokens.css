@@ -1,0 +1,710 @@
+/* ==========================================================================
+   Línea Hadron — tokens y componentes base
+   Fuente de verdad: Hadron v0.8.7 (G:\Desarrollo\dj spoty\src).
+   Copiar este archivo a src/ de cada app (o importarlo desde app.css).
+   Cada app solo redefine --accent* (y opcionalmente --instrument-*).
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- Vacío (fondos) --------------------------------------------------- */
+  --bg: #080a0f;                         /* cámara de vacío: fondo de ventana */
+  --bg-deep: rgba(5, 9, 16, 0.72);       /* canal hundido: tracks, bandejas */
+  --panel: rgba(8, 12, 20, 0.72);        /* módulo del detector: paneles/cards */
+  --surface: rgba(20, 24, 34, 0.72);     /* superficie flotante: popovers */
+  --surface-hover: rgba(32, 38, 52, 0.85);
+
+  /* ---- Líneas ----------------------------------------------------------- */
+  --line: rgba(255, 255, 255, 0.08);     /* borde por defecto */
+  --line-soft: rgba(255, 255, 255, 0.06);/* divisores internos */
+  --line-strong: rgba(255, 255, 255, 0.16); /* paredes del colisionador */
+  --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.06); /* filo de luz superior */
+
+  /* ---- Texto ------------------------------------------------------------ */
+  --text: #f3f6fc;
+  --text-dim: rgba(243, 246, 252, 0.46);
+  --muted: #93a0b8;
+
+  /* ---- Haz (acento). Dinámico: lo pisa la portada / el estado ----------- */
+  --accent: #1ed760;
+  --accent-rgb: 30, 215, 96;
+  --accent-glow: rgba(30, 215, 96, 0.35);
+  --accent-text: #b9fbc0;               /* texto sobre fondo oscuro */
+  --accent-contrast: #06130b;           /* texto sobre el acento lleno */
+
+  /* ---- Señales semánticas (fijas, NO siguen la portada) ----------------- */
+  --signal-ai: #38bdf8;       /* IA / DJ hablando / contrapartícula */
+  --signal-ai-text: #7dd3fc;
+  --signal-relay: #a78bfa;    /* ruta indirecta / relay */
+  --signal-warn: #f5b84b;     /* latencia alta, degradado */
+  --signal-danger: #ef4444;   /* error, dislike, sin conexión */
+  --signal-danger-text: #fca5a5;
+
+  /* ---- Tipografía ------------------------------------------------------- */
+  --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-hud: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --fs-hud: 9.5px;     /* kicker/telemetría, siempre mono */
+  --fs-xs: 10.5px;
+  --fs-sm: 12.5px;
+  --fs-md: 13.5px;
+  --fs-lg: 15px;
+  --fs-kpi: 21px;
+
+  /* ---- Radios ----------------------------------------------------------- */
+  --r-pill: 999px;   /* botones redondos, sliders, chips */
+  --r-sm: 8px;       /* inputs, filas */
+  --r-md: 10px;      /* captions, items */
+  --r-lg: 12px;      /* KPI cards */
+  --r-xl: 14px;      /* paneles */
+
+  /* ---- Profundidad (la firma de la línea) ------------------------------- */
+  --shadow-btn: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  --shadow-float: 0 8px 20px rgba(0, 0, 0, 0.52);
+  --shadow-sunken: inset 0 1.5px 3px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.06);
+  --grad-raised: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.03) 100%);
+  --grad-raised-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.06) 100%);
+  --grad-sheen: linear-gradient(155deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0) 48%, rgba(0, 0, 0, 0.2) 100%);
+  /* perilla de interruptores y deslizadores: la misma pieza que un botón (nunca blanca) */
+  --knob: linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.07) 100%), #1f2733;
+  --shadow-knob: 0 2px 6px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+
+  /* ---- Movimiento ------------------------------------------------------- */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-press: 140ms;   /* hover / press */
+  --t-ui: 420ms;      /* aparecer / colapsar */
+  --t-accent: 500ms;  /* cambio de color del haz */
+}
+
+/* ---- Base ---------------------------------------------------------------- */
+*,
+*::before,
+*::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html,
+body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+/* Barras de desplazamiento solo en uso (Hadron v0.8.9): invisibles en reposo,
+   se ven mientras se desplaza o con el mouse encima de la barra. La clase
+   .is-scrolling la pone la app con un listener de scroll en captura y la saca
+   a los 900 ms:
+     const t = new WeakMap();
+     document.addEventListener("scroll", (e) => {
+       const el = e.target; if (!(el instanceof Element)) return;
+       el.classList.add("is-scrolling"); clearTimeout(t.get(el));
+       t.set(el, setTimeout(() => el.classList.remove("is-scrolling"), 900));
+     }, true); */
+::-webkit-scrollbar-thumb { background: transparent; border-radius: var(--r-pill); }
+.is-scrolling::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); }
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.25); }
+
+:focus-visible { outline: 2px solid rgba(var(--accent-rgb), 0.7); outline-offset: 2px; }
+
+/* ==========================================================================
+   Componentes
+   ========================================================================== */
+
+/* Botón utilitario redondo (ícono solo, sin texto).
+   El ícono va SIEMPRE centrado: padding 0 y grid; ninguna regla global puede agregarle padding
+   (en la app, los modificadores tipo button.sm se escriben con :not([class*="h-"])). */
+.h-btn {
+  width: 32px; height: 32px;
+  border-radius: var(--r-pill);
+  display: inline-grid; place-items: center;
+  color: var(--muted);
+  background: var(--grad-raised);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: var(--shadow-btn);
+  transition: transform var(--t-press) ease, color 150ms ease, background 150ms ease,
+    border-color 150ms ease, box-shadow 150ms ease;
+}
+.h-btn svg, .h-primary svg { display: block; }
+.h-btn svg { transition: filter 150ms ease; }
+.h-btn:hover:not(:disabled),
+.h-btn.active {
+  color: var(--accent-text);
+  background: var(--grad-raised-hover);
+  border-color: rgba(var(--accent-rgb), 0.42);
+  transform: translateY(-1px);
+}
+.h-btn:hover:not(:disabled) svg,
+.h-btn.active svg { filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), 0.55)); }
+.h-btn.on {
+  color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.16);
+  border-color: rgba(var(--accent-rgb), 0.5);
+  box-shadow: 0 3px 10px rgba(var(--accent-rgb), 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+.h-btn.on svg { filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.7)); }
+.h-btn.ai { color: var(--signal-ai-text); border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.18); }
+.h-btn.ai svg { filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.7)); }
+.h-btn.danger.on { color: var(--signal-danger-text); border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.18); box-shadow: 0 3px 10px rgba(239, 68, 68, 0.25); }
+.h-btn:active:not(:disabled) { transform: translateY(1px) scale(0.95); }
+.h-btn:disabled { opacity: 0.45; cursor: default; }
+.h-btn.sm { width: 30px; height: 30px; }
+
+/* Botón principal: el único lleno de acento por pantalla */
+.h-primary {
+  width: 48px; height: 48px;
+  border-radius: var(--r-pill);
+  display: inline-grid; place-items: center;
+  background-color: var(--accent);
+  background-image: var(--grad-sheen);
+  color: var(--accent-contrast);
+  box-shadow: var(--shadow-float), 0 0 24px var(--accent-glow),
+    inset 0 1px 1px rgba(255, 255, 255, 0.45), inset 0 -2px 4px rgba(0, 0, 0, 0.22);
+  transition: transform var(--t-press) ease, filter var(--t-press) ease,
+    background-color var(--t-accent) ease, color var(--t-accent) ease, box-shadow var(--t-accent) ease;
+}
+.h-primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.h-primary:active { transform: translateY(1px) scale(0.96); }
+.h-primary.ai {
+  background-color: var(--signal-ai); color: #04131e;
+  box-shadow: var(--shadow-float), 0 0 24px rgba(56, 189, 248, 0.48),
+    inset 0 1px 1px rgba(255, 255, 255, 0.45), inset 0 -2px 4px rgba(0, 0, 0, 0.22);
+}
+/* Variante con texto (formularios, diálogos) */
+.h-primary.wide { width: auto; height: 34px; padding: 0 16px; border-radius: var(--r-pill); font-weight: 700; font-size: var(--fs-sm); }
+
+/* Slider hundido en canal (progreso, volumen, EQ) */
+.h-slider {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 6px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(to right,
+    var(--accent) 0%, var(--accent) var(--fill, 0%),
+    rgba(5, 9, 16, 0.72) var(--fill, 0%), rgba(5, 9, 16, 0.72) 100%);
+  box-shadow: var(--shadow-sunken);
+  outline: none; cursor: pointer;
+  transition: height 120ms ease;
+}
+.h-slider:hover:not(:disabled) { height: 7px; }
+.h-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px; border-radius: var(--r-pill);
+  background: var(--knob);
+  border: 1.5px solid rgba(var(--accent-rgb), 0.8);
+  box-shadow: var(--shadow-knob), 0 0 10px var(--accent-glow);
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+/* Progreso: el thumb solo aparece al interactuar */
+.h-slider.reveal::-webkit-slider-thumb { opacity: 0; transform: scale(0.75); }
+.h-slider.reveal:hover::-webkit-slider-thumb,
+.h-slider.reveal:active::-webkit-slider-thumb { opacity: 1; transform: scale(1); }
+
+/* Bandeja hundida (contenedor de slider / input) */
+.h-tray {
+  padding: 6px 10px;
+  border-radius: var(--r-pill);
+  background: rgba(5, 9, 16, 0.52);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Input */
+.h-input {
+  height: 34px; padding: 0 12px;
+  border-radius: var(--r-sm);
+  background: rgba(5, 9, 16, 0.6);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.5);
+  color: var(--text); font: inherit; font-size: var(--fs-sm);
+  outline: none; user-select: text;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.h-input::placeholder { color: var(--muted); opacity: 0.7; }
+.h-input:focus { border-color: rgba(var(--accent-rgb), 0.5); box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.5), 0 0 0 3px rgba(var(--accent-rgb), 0.12); }
+
+/* Toggle */
+.h-toggle {
+  position: relative; width: 36px; height: 20px; flex: none;
+  border-radius: var(--r-pill);
+  background: rgba(5, 9, 16, 0.72); border: 1px solid var(--line);
+  box-shadow: var(--shadow-sunken);
+  transition: background 200ms ease, border-color 200ms ease;
+}
+.h-toggle::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 14px; height: 14px; border-radius: var(--r-pill);
+  background: var(--knob); border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: var(--shadow-knob);
+  transition: transform 220ms var(--ease-out), border-color 200ms ease, box-shadow 200ms ease;
+}
+.h-toggle[aria-checked="true"] { background: rgba(var(--accent-rgb), 0.35); border-color: rgba(var(--accent-rgb), 0.6); }
+.h-toggle[aria-checked="true"]::after { transform: translateX(16px); border-color: rgba(var(--accent-rgb), 0.75); box-shadow: var(--shadow-knob), 0 0 8px var(--accent-glow); }
+
+/* Chip de estado / filtro */
+.h-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 9px; border-radius: var(--r-pill);
+  font-size: var(--fs-xs); font-weight: 600;
+  color: var(--accent-text);
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.22) 0%, rgba(var(--accent-rgb), 0.1) 100%);
+  border: 1px solid rgba(var(--accent-rgb), 0.34);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: color var(--t-accent) ease, background var(--t-accent) ease, border-color var(--t-accent) ease;
+}
+.h-chip.ghost { color: var(--muted); background: var(--grad-raised); border-color: var(--line); }
+
+/* Panel del detector */
+.h-panel {
+  border-radius: var(--r-xl);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--bevel);
+  padding: 13px 14px;
+  display: flex; flex-direction: column; gap: 10px; min-width: 0;
+}
+.h-panel-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  padding-bottom: 8px; border-bottom: 1px solid var(--line-soft);
+}
+.h-panel-head h2 { font-size: var(--fs-md); font-weight: 700; }
+
+/* Kicker HUD: código de módulo, siempre mono y en mayúsculas */
+.h-tag {
+  display: block;
+  font-family: var(--font-hud); font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--accent-text); opacity: 0.92;
+  text-shadow: 0 0 8px rgba(var(--accent-rgb), 0.42);
+  margin-bottom: 2px;
+}
+
+/* Lectura de telemetría: BEAM ● ACTIVO · E=6/10      0:22 / 3:07 */
+.h-readout {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-family: var(--font-hud); font-size: var(--fs-hud); letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums; color: var(--muted); text-transform: uppercase;
+}
+.h-readout .hot { color: var(--accent-text); font-weight: 700; text-shadow: 0 0 10px rgba(var(--accent-rgb), 0.55); }
+.h-readout .dim { color: var(--text-dim); }
+
+/* LED de estado */
+.h-led {
+  width: 6px; height: 6px; border-radius: var(--r-pill); flex: none;
+  background: var(--accent);
+  box-shadow: 0 0 7px var(--accent), 0 0 13px var(--accent-glow);
+}
+.h-led.ai { background: var(--signal-ai); box-shadow: 0 0 7px var(--signal-ai); }
+.h-led.relay { background: var(--signal-relay); box-shadow: 0 0 7px var(--signal-relay); }
+.h-led.warn { background: var(--signal-warn); box-shadow: 0 0 7px var(--signal-warn); }
+.h-led.danger { background: var(--signal-danger); box-shadow: 0 0 7px var(--signal-danger); }
+.h-led.off { background: #475569; box-shadow: none; }
+.h-led.pulse { animation: h-pulse 1.6s ease-in-out infinite; }
+@keyframes h-pulse { 50% { opacity: 0.35; } }
+
+/* Hilo de energía (progreso mínimo, modo zen) */
+.h-hairline { height: 2px; border-radius: var(--r-pill); background: var(--line); overflow: hidden; }
+.h-hairline > i {
+  display: block; height: 100%; border-radius: var(--r-pill);
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent), 0 0 18px var(--accent-glow);
+  transition: width 400ms linear;
+}
+
+/* KPI */
+.h-kpi {
+  padding: 11px 13px; border-radius: var(--r-lg);
+  background: rgba(8, 12, 20, 0.74); border: 1px solid var(--line); box-shadow: var(--bevel);
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+}
+.h-kpi .code { font-family: var(--font-hud); font-size: var(--fs-hud); letter-spacing: 0.09em; color: var(--muted); text-transform: uppercase; }
+.h-kpi .value { font-size: var(--fs-kpi); font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.h-kpi .unit { font-size: 12px; font-weight: 600; color: var(--muted); margin-left: 2px; }
+.h-kpi .sub { font-size: 11px; color: var(--accent-text); opacity: 0.88; }
+
+/* Fila de lista (tracks, canales, contactos) */
+.h-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 10px; border-radius: var(--r-md);
+  transition: background 120ms ease;
+}
+.h-row:hover { background: rgba(255, 255, 255, 0.04); }
+.h-row.current { background: rgba(var(--accent-rgb), 0.1); box-shadow: inset 2px 0 0 var(--accent); }
+.h-row.current .title { color: var(--accent-text); }
+
+/* Ventana / barra de título sin bordes del SO */
+.h-titlebar {
+  height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px;
+  -webkit-app-region: drag;
+  border-bottom: 1px solid var(--line-soft);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent);
+}
+.h-titlebar button { -webkit-app-region: no-drag; }
+
+/* ==========================================================================
+   Agregados de Hadron v0.6 → v0.8.4 (+ sin publicar)
+   Paneles integrados, menús, botón partido y luces. Ver DESIGN.md §11–§14.
+   ========================================================================== */
+
+/* Panel integrado: sin ventana. Transparente, sin borde ni sombra, filas
+   grandes y fundido al final de la lista. Reemplaza al instrumento en el escenario. */
+.h-sheet {
+  width: 100%; min-height: 0; max-height: 100%;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: transparent; border: none; box-shadow: none;
+}
+.h-sheet-head { display: flex; align-items: center; gap: 8px; padding: 4px 12px 8px; flex: none; }
+.h-sheet-scroll {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  padding: 2px 12px 18px; display: flex; flex-direction: column; gap: 4px;
+  mask-image: linear-gradient(to bottom, #000 0, #000 88%, transparent 100%);
+}
+.h-sheet-label {
+  margin-top: 8px; padding: 0 4px;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted);
+}
+/* La fila que suena en un panel lleva un tinte, no una barra */
+.h-row.playing { background: rgba(var(--accent-rgb), 0.14); }
+
+/* Buscador: píldora hundida que se enciende con el foco */
+.h-search {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px; border-radius: var(--r-pill);
+  color: var(--muted);
+  background: rgba(5, 9, 16, 0.55); border: 1px solid var(--line);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.4);
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+.h-search:focus-within { color: var(--accent-text); border-color: rgba(var(--accent-rgb), 0.45); background: rgba(var(--accent-rgb), 0.08); }
+.h-search input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: var(--text); font: inherit; font-size: var(--fs-md); user-select: text; }
+.h-search input::placeholder { color: var(--muted); }
+
+/* Pestañas en chips (Recientes · Playlists · Álbumes) */
+.h-tab {
+  padding: 4px 11px; border-radius: var(--r-pill);
+  font-size: 11.5px; font-weight: 600; color: var(--muted);
+  background: rgba(255, 255, 255, 0.05); border: 1px solid transparent;
+  transition: all var(--t-press) ease;
+}
+.h-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.09); }
+.h-tab.active { color: var(--accent-text); background: rgba(var(--accent-rgb), 0.16); border-color: rgba(var(--accent-rgb), 0.4); }
+
+/* "Ver más": las listas largas muestran 5 y el resto se abre a pedido */
+.h-more {
+  align-self: center; margin: 8px 0 4px; padding: 6px 16px;
+  border-radius: var(--r-pill); font-size: 11.5px; font-weight: 600; color: var(--text);
+  background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12);
+  transition: background var(--t-press) ease;
+}
+.h-more:hover { background: rgba(255, 255, 255, 0.14); }
+
+/* Menú flotante (el único elemento que flota sobre el escenario) */
+.h-menu {
+  position: absolute; z-index: 20; min-width: 224px;
+  display: flex; flex-direction: column; gap: 2px; padding: 6px;
+  border-radius: var(--r-lg);
+  background: rgba(8, 12, 20, 0.94); border: 1px solid var(--line);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(10px);
+}
+.h-menu-item {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  border-radius: var(--r-sm); font-size: var(--fs-sm); text-align: left; color: var(--text);
+  transition: background 120ms ease;
+}
+.h-menu-item svg { flex: none; color: var(--muted); }
+.h-menu-item:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+.h-menu-item:disabled { opacity: 0.45; cursor: default; }
+.h-menu-item.active { background: rgba(var(--accent-rgb), 0.16); }
+.h-menu-item.active svg { color: var(--accent); }
+.h-menu-item.danger.active { background: rgba(239, 68, 68, 0.18); }
+.h-menu-item.danger.active svg { color: var(--signal-danger-text); }
+.h-menu-sep {
+  margin: 4px 4px 0; padding-top: 8px; border-top: 1px solid var(--line);
+  font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
+}
+
+/* Botón partido: una sola pieza con dos mitades (acción + flecha que abre un menú) */
+.h-split { position: relative; display: inline-flex; align-items: center; flex: none; }
+.h-split > .h-btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.h-split > .h-btn:nth-child(2) { width: 20px; min-width: 20px; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+
+/* Luz que se despliega: en reposo solo el ícono con brillo; al pasar el mouse
+   (o con foco, o con el menú abierto) aparece la píldora completa. */
+.h-light {
+  display: inline-flex; align-items: center; padding: 7px;
+  border-radius: var(--r-pill); font-size: 12px; font-weight: 600; white-space: nowrap;
+  color: var(--text); background: transparent; border: 1px solid transparent;
+  transition: padding 180ms ease, background 150ms ease, border-color 150ms ease, transform var(--t-press) ease;
+}
+.h-light .glow { display: inline-flex; color: var(--accent); filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), 0.85)); }
+.h-light .more {
+  display: inline-flex; align-items: center; gap: 7px;
+  max-width: 0; margin-left: 0; opacity: 0; overflow: hidden;
+  transition: max-width 200ms ease, margin-left 200ms ease, opacity 160ms ease;
+}
+.h-light:hover, .h-light:focus-visible, .h-light.open {
+  padding: 6px 11px 6px 10px;
+  border-color: rgba(var(--accent-rgb), 0.4); background: rgba(var(--accent-rgb), 0.12);
+}
+.h-light:hover .more, .h-light:focus-visible .more, .h-light.open .more { max-width: 150px; margin-left: 7px; opacity: 1; }
+.h-light:active { transform: scale(0.97); }
+
+/* Lupa y otros íconos sueltos del escenario: tenues en reposo, se encienden al apuntarlos */
+.h-ghost-icon {
+  width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%;
+  color: var(--muted); background: transparent; border: 1px solid transparent;
+  transition: color 150ms ease, background 150ms ease, border-color 150ms ease, transform var(--t-press) ease;
+}
+.h-ghost-icon:hover, .h-ghost-icon.active { color: var(--accent-text); background: rgba(var(--accent-rgb), 0.12); border-color: rgba(var(--accent-rgb), 0.4); }
+.h-ghost-icon:hover svg, .h-ghost-icon.active svg { filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), 0.7)); }
+.h-ghost-icon:active { transform: scale(0.94); }
+
+/* Selector segmentado en píldora (modo del DJ). La opción activa va llena de acento. */
+.h-segment { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border-radius: var(--r-pill); background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35); }
+.h-segment-btn { padding: 9px 8px; border-radius: var(--r-pill); font-size: var(--fs-sm); font-weight: 700; color: var(--muted); transition: all 160ms ease; }
+.h-segment-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.07); }
+.h-segment-btn:active { transform: scale(0.97); }
+.h-segment-btn.active { color: #fff; background: var(--accent); box-shadow: 0 2px 10px rgba(var(--accent-rgb), 0.45); }
+
+/* Zen: lo que se esconde se desvanece (no se quita): el lugar queda reservado */
+.h-zen-fade { transition: opacity var(--t-ui) ease; }
+.zen .h-zen-fade, .h-zen-fade.hidden { opacity: 0; pointer-events: none; }
+/* Barra de título en zen compacto: sin la línea que la separa del escenario */
+.h-titlebar { transition: border-color var(--t-ui) ease; }
+.h-titlebar.quiet { border-bottom-color: transparent; }
+
+/* ==========================================================================
+   Fondo ambiental con blur y scrim (firma de Hadron)
+   Poner .h-ambient + .h-scrim dentro de un contenedor position: relative;
+   overflow: hidden; background: var(--bg); y el contenido arriba con z-index: 1.
+   ========================================================================== */
+.h-ambient {
+  position: absolute; inset: -30px; z-index: 0;
+  background-size: cover; background-position: center;
+  filter: blur(46px) saturate(1.4);
+  opacity: 0.25;
+  transition: background-image 800ms ease, opacity 500ms ease;
+  pointer-events: none;
+}
+/* Alternativa cuando la app no tiene portada: brillos radiales del acento */
+.h-ambient-glow {
+  position: absolute; inset: 0; z-index: 0;
+  background:
+    radial-gradient(900px 520px at 18% -8%, rgba(var(--accent-rgb), 0.14), transparent 62%),
+    radial-gradient(760px 460px at 96% 12%, rgba(56, 189, 248, 0.06), transparent 60%);
+  transition: background var(--t-accent) ease;
+  pointer-events: none;
+}
+.h-scrim {
+  position: absolute; inset: 0; z-index: 0;
+  background: radial-gradient(
+    circle at 50% 35%,
+    rgba(14, 19, 30, 0.45),
+    rgba(7, 9, 14, 0.92) 75%
+  );
+  pointer-events: none;
+}
+
+/* Grano sutil para pantalla completa: va sobre el velo (clase extra en .h-scrim). */
+.h-grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  opacity: 0.045;
+}
+
+/* ==========================================================================
+   Ajustes planos (v0.8.6 — sin cards pesadas, separados por líneas finas)
+   ========================================================================== */
+.h-settings-grid {
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+.h-settings-nav {
+  display: flex; flex-direction: column; gap: 16px; padding: 18px 14px;
+  background: rgba(7, 10, 17, 0.72);
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(12px);
+}
+.h-settings-section {
+  display: flex; flex-direction: column; gap: 0; padding: 4px 2px 10px;
+}
+.h-settings-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.h-settings-head h3,
+.h-settings-section > h3 {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--muted);
+}
+.h-settings-section > h3 {
+  padding: 0 0 10px; margin-bottom: 2px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.h-settings-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 13px 2px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.h-settings-row:last-child { border-bottom: none; }
+
+/* ==========================================================================
+   Select custom (reemplaza <select> nativo del SO)
+   ========================================================================== */
+.h-select { position: relative; min-width: 0; }
+.h-select-btn {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border-radius: var(--r-md);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text); font-size: 12px; text-align: left;
+  transition: border-color var(--t-press) ease, background var(--t-press) ease;
+}
+.h-select-btn:hover { background: rgba(255, 255, 255, 0.07); }
+.h-select-btn:focus-visible,
+.h-select-btn.open { outline: none; border-color: rgba(var(--accent-rgb), 0.6); }
+.h-select.compact .h-select-btn {
+  width: auto; padding: 5px 9px; font-size: 11.5px; border-radius: var(--r-pill);
+}
+.h-select-chev { flex: none; color: var(--muted); transition: transform var(--t-press) ease; }
+.h-select-btn.open .h-select-chev { transform: rotate(180deg); }
+.h-select-menu {
+  position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 6px);
+  min-width: max-content; max-height: 260px; overflow-y: auto; padding: 5px;
+  border-radius: var(--r-lg);
+  background: #0e131d; border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+}
+.h-select-opt {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 10px; border-radius: var(--r-sm); font-size: 12px;
+  color: var(--text); text-align: left; white-space: nowrap;
+}
+.h-select-opt:hover, .h-select-opt.focused { background: rgba(255, 255, 255, 0.07); }
+.h-select-opt.active { color: var(--accent-text); }
+
+/* ==========================================================================
+   Color picker HSV custom + swatches (v0.8.6)
+   ========================================================================== */
+.h-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.h-swatch {
+  width: 30px; height: 30px; border-radius: var(--r-pill);
+  background: var(--sw); border: 0;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.h-swatch:hover { transform: scale(1.08); }
+.h-swatch.selected { box-shadow: 0 0 0 2px #0b0f18, 0 0 0 4px #ffffff; }
+.h-swatch-custom {
+  background: conic-gradient(#f43f5e, #f59e0b, #84cc16, #22d3ee, #6366f1, #d946ef, #f43f5e);
+}
+.h-hsv { display: flex; gap: 14px; align-items: stretch; }
+.h-hsv-area {
+  position: relative; width: 168px; height: 112px; flex: none;
+  border-radius: var(--r-md); cursor: crosshair; touch-action: none;
+  background:
+    linear-gradient(to top, #000, transparent),
+    linear-gradient(to right, #fff, hsl(var(--h, 140) 100% 50%));
+}
+.h-hsv-dot,
+.h-hsv-hue-dot {
+  position: absolute; width: 14px; height: 14px; border-radius: var(--r-pill);
+  border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, -50%); pointer-events: none;
+}
+.h-hsv-side { display: flex; flex-direction: column; justify-content: space-between; flex: 1; min-width: 0; }
+.h-hsv-hue {
+  position: relative; height: 12px; margin-top: 6px; border-radius: var(--r-pill);
+  cursor: pointer; touch-action: none;
+  background: linear-gradient(to right, #f00, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00);
+}
+.h-hsv-hue-dot { top: 50%; }
+.h-hex-row { display: flex; align-items: center; gap: 8px; }
+.h-hex-preview {
+  width: 26px; height: 26px; flex: none; border-radius: var(--r-pill);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+.h-hex-input {
+  width: 100%; min-width: 0; padding: 6px 9px; border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04); color: var(--text);
+  font-family: var(--font-hud); font-size: 12px; user-select: text;
+}
+
+/* ==========================================================================
+   Acción de fila y submenú flyout (v0.8.6)
+   ========================================================================== */
+.h-row-more {
+  width: 28px; height: 28px; border-radius: var(--r-sm);
+  display: grid; place-items: center; color: var(--muted);
+  opacity: 0; transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+}
+.h-row:hover .h-row-more, .h-row.active .h-row-more, .h-row-more:focus-visible { opacity: 1; }
+.h-row-more:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); }
+.h-flyout {
+  position: absolute; top: -6px; right: calc(100% + 10px); z-index: 31;
+  width: 230px; padding: 6px; border-radius: var(--r-lg);
+  background: rgba(8, 12, 20, 0.96); border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55); backdrop-filter: blur(10px);
+}
+.h-flyout-title {
+  padding: 6px 10px 4px; font-size: 10px;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
+}
+.h-flyout-list {
+  max-height: 244px; overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; gap: 2px;
+}
+
+/* ==========================================================================
+   Banner flotante de aviso con blur (v0.8.7)
+   ========================================================================== */
+.h-banner {
+  position: absolute; top: 44px; left: 12px; right: 12px; z-index: 21;
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+  border-radius: var(--r-lg);
+  background: rgba(8, 12, 20, 0.94); border: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+.h-banner.warn { border-color: rgba(251, 191, 36, 0.4); }
+.h-banner.warn strong { color: #fde68a; }
+.h-banner.danger { border-color: rgba(239, 68, 68, 0.45); }
+.h-banner.danger strong { color: var(--signal-danger-text); }
+.h-banner-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.h-banner-copy strong { font-size: 12px; }
+.h-banner-copy span { font-size: 11px; line-height: 1.4; color: var(--muted); }
+.h-banner-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.h-banner-btn {
+  padding: 6px 10px; border-radius: var(--r-pill); font-size: 11px; font-weight: 600;
+  color: var(--text); background: var(--grad-raised);
+  border: 1px solid rgba(255, 255, 255, 0.11); white-space: nowrap;
+}
+.h-banner-btn:hover { background: rgba(255, 255, 255, 0.12); }
+
+/* ==========================================================================
+   Cuadros de diálogo (formularios) — MC Manager v0.4.0
+   Superficie flotante con blur sobre un velo; para formularios, no para paneles del deck.
+   ========================================================================== */
+.h-modal-back {
+  position: fixed; inset: 0; z-index: 30; display: grid; place-items: center;
+  background: rgba(3, 5, 9, 0.62); backdrop-filter: blur(4px);
+}
+.h-modal {
+  background: rgba(8, 12, 20, 0.94); border: 1px solid var(--line); border-radius: var(--r-xl);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6), var(--bevel); backdrop-filter: blur(12px);
+}
+
+/* Respeto a movimiento reducido: los instrumentos quedan quietos */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

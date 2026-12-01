@@ -1,0 +1,21 @@
+# Rust / Tauri
+/src-tauri/target/
+/src-tauri/gen/
+
+# Node / SvelteKit
+node_modules/
+.svelte-kit/
+build/
+dist/
+.env
+.env.*
+
+# OS / Editor
+Thumbs.db
+.DS_Store
+*.log
+
+# Carpetas de agentes de IA: no van al repo
+.claude/
+.agents/
+.superpowers/

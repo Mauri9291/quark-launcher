@@ -1,0 +1,229 @@
+// Estado de la app (Svelte 5 runes): perfiles, juego en curso, descargas y registros.
+
+import { api, type Account, type AuthStep, type AuthStepName, type AppInfo, type ContentKind, type GameState, type Manifest, type Profile, type Progress } from "./api";
+import { accentFromHex, applyAccent, BRAND } from "./accent";
+
+export type View = { name: "library" } | { name: "profile"; id: string } | { name: "account" } | { name: "explore"; profileId?: string; kind?: ContentKind };
+
+interface Task {
+  state: GameState["state"];
+  stage?: string;
+  progress?: Progress;
+  error?: string;
+  startedMs?: number;
+}
+
+class Store {
+  info = $state<AppInfo | null>(null);
+  profiles = $state<Profile[]>([]);
+  tasks = $state<Record<string, Task>>({});
+  logs = $state<Record<string, string[]>>({});
+  view = $state<View>({ name: "library" });
+  manifest = $state<Manifest | null>(null);
+  manifestError = $state<string | null>(null);
+  /** Aviso flotante (.h-banner) */
+  banner = $state<{ kind: "warn" | "danger"; text: string; action?: { label: string; run: () => void | Promise<void> } } | null>(null);
+  newProfileOpen = $state(false);
+  account = $state<Account | null>(null);
+  /** Login en curso: luces de cada paso. null = cerrado. */
+  login = $state<{ steps: Partial<Record<AuthStepName, AuthStep["state"]>>; error: string | null; busy: boolean } | null>(null);
+  /** Perfil elegido en la biblioteca (null = el último jugado). */
+  selectedId = $state<string | null>(null);
+  /** Perfil cuyo color tiñe la app ahora (hover de la grilla). */
+  hoverId = $state<string | null>(null);
+  /** Sube al terminar una instalación: los íconos que fallaron (todavía no había ningún
+   *  client.jar del que sacar texturas) se vuelven a intentar. */
+  iconEpoch = $state(0);
+
+  get current(): Profile | null {
+    if (this.view.name === "profile") {
+      const id = this.view.id;
+      return this.profiles.find((p) => p.id === id) ?? null;
+    }
+    return this.selected;
+  }
+
+  get selected(): Profile | null {
+    return this.profiles.find((p) => p.id === this.selectedId) ?? this.profiles[0] ?? null;
+  }
+
+  get playingId(): string | null {
+    for (const [id, t] of Object.entries(this.tasks)) if (t.state === "running") return id;
+    return null;
+  }
+
+  task(id: string): Task {
+    return this.tasks[id] ?? { state: "stopped" };
+  }
+
+  async init() {
+    this.info = await api.appInfo();
+    await this.refresh();
+    this.account = await api.accountGet();
+    for (const r of await api.runningProfiles()) this.tasks[r.id] = { state: "running", startedMs: r.startedMs };
+
+    api.on<GameState>("game-state", (s) => {
+      const prev = this.tasks[s.id];
+      this.tasks[s.id] = {
+        state: s.state,
+        startedMs: s.startedMs,
+        error: s.error,
+        progress: s.state === "installing" ? prev?.progress : undefined,
+        stage: s.state === "installing" ? prev?.stage : undefined,
+      };
+      if (s.error) this.banner = { kind: "danger", text: s.error };
+      if (s.state === "stopped" || s.state === "running") this.refresh();
+    });
+    api.on<{ id: string; stage: string; progress: Progress }>("install-progress", (e) => {
+      const t = this.tasks[e.id] ?? { state: "installing" };
+      this.tasks[e.id] = { ...t, stage: e.stage, progress: e.stage === "download" ? e.progress : t.progress };
+      if (e.stage === "done") this.iconEpoch++;
+    });
+    api.on<AuthStep>("auth-step", (s) => {
+      if (this.login) this.login.steps[s.step] = s.state;
+    });
+    api.on<{ id: string; line: string }>("game-log", (e) => {
+      const l = this.logs[e.id] ?? [];
+      l.push(e.line);
+      if (l.length > 4000) l.splice(0, l.length - 4000);
+      this.logs[e.id] = l;
+    });
+  }
+
+  async refresh() {
+    this.profiles = await api.listProfiles();
+  }
+
+  async loadManifest() {
+    if (this.manifest) return;
+    try {
+      this.manifestError = null;
+      this.manifest = await api.listVersions();
+    } catch (e) {
+      this.manifestError = String(e);
+    }
+  }
+
+  async loadLogs(id: string) {
+    this.logs[id] = await api.getLogs(id);
+  }
+
+  async play(id: string) {
+    this.banner = null;
+    this.logs[id] = [];
+    try {
+      await api.launchProfile(id);
+    } catch (e) {
+      this.banner = { kind: "warn", text: String(e) };
+    }
+  }
+
+  async install(id: string) {
+    this.banner = null;
+    try {
+      await api.installProfile(id);
+    } catch {
+      /* el error llega por game-state */
+    }
+  }
+
+  async stop(id: string) {
+    try {
+      await api.stopProfile(id);
+    } catch (e) {
+      this.banner = { kind: "warn", text: String(e) };
+    }
+  }
+
+  async startLogin() {
+    this.login = { steps: {}, error: null, busy: true };
+    try {
+      this.account = await api.accountLogin();
+      if (this.login) this.login.busy = false;
+    } catch (e) {
+      if (this.login) {
+        this.login.busy = false;
+        this.login.error = String(e);
+      }
+    }
+  }
+
+  async cancelLogin() {
+    if (this.login?.busy) await api.accountCancel();
+    this.login = null;
+  }
+
+  async refreshAccount() {
+    try {
+      this.account = await api.accountRefresh();
+    } catch (e) {
+      this.banner = { kind: "warn", text: String(e) };
+    }
+  }
+
+  async logout() {
+    await api.accountLogout();
+    this.account = null;
+  }
+
+  open(id: string) {
+    this.view = { name: "profile", id };
+  }
+}
+
+export const store = new Store();
+
+/** Mismo tono para el acento que para el logo del perfil. */
+export function hueHex(h: number, s = 72, l = 58): string {
+  s /= 100;
+  l /= 100;
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return "#" + [f(0), f(8), f(4)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+}
+
+/** Regla 8: el acento sigue al perfil activo; sin perfil, el de la marca. */
+export function tintFor(p: Profile | null) {
+  applyAccent(accentFromHex(p ? hueHex(p.hue) : BRAND.quark));
+}
+
+export function ago(ms: number | null): string {
+  if (!ms) return "Nunca jugado";
+  const s = (Date.now() - ms) / 1000;
+  if (s < 90) return "Jugaste recién";
+  if (s < 3600) return `Jugaste hace ${Math.round(s / 60)} min`;
+  if (s < 86400) {
+    const h = Math.round(s / 3600);
+    return `Jugaste hace ${h} ${h === 1 ? "hora" : "horas"}`;
+  }
+  const d = Math.round(s / 86400);
+  return `Jugaste hace ${d} ${d === 1 ? "día" : "días"}`;
+}
+
+export function playedLabel(secs: number): string {
+  if (secs < 60) return "0 H";
+  if (secs < 3600) return `${Math.round(secs / 60)} MIN`;
+  return `${Math.round(secs / 3600)} H`;
+}
+
+export function mb(bytes: number): string {
+  return (bytes / 1048576).toFixed(bytes > 1e9 ? 0 : 1);
+}
+
+export function clock(startMs: number, now: number): string {
+  const s = Math.max(0, Math.floor((now - startMs) / 1000));
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
+}
+
+export function loaderLabel(p: Profile): string {
+  return p.loader === "fabric" ? "Fabric" : "Vanilla";
+}
+
+/** 68.200.000 → "68,2 M" */
+export function compact(n: number): string {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(".", ",").replace(",0", "")} M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)} K`;
+  return String(n);
+}

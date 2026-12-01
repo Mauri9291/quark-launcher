@@ -1,0 +1,51 @@
+@import "./lib/tokens.css";
+
+/* ==========================================================================
+   Quark — base de la app (sobre los tokens de la Línea Hadron)
+   ========================================================================== */
+
+html, body { overflow: hidden; }
+
+.app {
+  position: relative; overflow: hidden; height: 100vh; background: var(--bg);
+  display: grid; grid-template-rows: 36px 1fr;
+}
+.app > *:not(.h-ambient-glow):not(.h-scrim):not(.h-modal-back):not(.h-banner) { position: relative; z-index: 1; }
+
+h1 { font-size: 22px; font-weight: 750; letter-spacing: -.02em; }
+h2 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -.01em; }
+.muted { color: var(--muted); }
+.sub { font-size: 12px; color: var(--muted); }
+.lbl { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.spacer { flex: 1; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* Logo de un perfil: cuadrado con la inicial y el tono del perfil */
+.pico {
+  width: var(--s, 44px); height: var(--s, 44px); border-radius: calc(var(--s, 44px) * .26); flex: none;
+  display: grid; place-items: center; font-weight: 800; font-size: calc(var(--s, 44px) * .4); color: #fff;
+  background: linear-gradient(160deg, hsl(var(--h) 60% 44%), hsl(var(--h) 55% 20%));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 6px 14px rgba(0,0,0,.45);
+}
+
+/* Chip de origen / versión */
+.src { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: var(--r-pill); font-size: 10.5px; font-weight: 600; color: var(--muted); background: rgba(255,255,255,.05); border: 1px solid var(--line); white-space: nowrap; }
+.src i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+
+/* Botón de texto en relieve (formularios y barras con texto) */
+.btn-txt { padding: 6px 12px; border-radius: var(--r-pill); font-size: 11.5px; font-weight: 600; color: var(--text); background: var(--grad-raised); border: 1px solid rgba(255,255,255,.11); box-shadow: var(--shadow-btn); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; transition: border-color var(--t-press) ease, color var(--t-press) ease; }
+.btn-txt:hover:not(:disabled) { border-color: rgba(var(--accent-rgb),.42); color: var(--accent-text); }
+.btn-txt:disabled { opacity: .45; cursor: default; }
+.btn-txt.danger:hover:not(:disabled) { border-color: rgba(239,68,68,.5); color: var(--signal-danger-text); }
+.btn-txt.danger-fill { background: rgba(239,68,68,.85); border-color: rgba(239,68,68,.9); color: #fff; }
+.btn-txt.danger-fill:hover:not(:disabled) { background: #ef4444; color: #fff; border-color: #ef4444; }
+
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 26px 30px; }
+
+/* Modales (formularios): velo con blur, dentro de la ventana */
+.h-modal-back { position: absolute; z-index: 20; }
+.m-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.m-actions { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field .h-input { width: 100%; }
+

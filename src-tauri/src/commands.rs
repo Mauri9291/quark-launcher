@@ -1,0 +1,827 @@
+use std::process::Stdio;
+use std::sync::Arc;
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+use crate::mc::{fabric, install, modrinth, shots, launch, logxml, paths, profiles, version};
+use crate::auth::{self, Account, AccountStatus};
+use crate::{AppState, Running};
+
+type Res<T> = Result<T, String>;
+
+fn err(e: anyhow::Error) -> String {
+    // Toda la cadena de contexto, en una línea.
+    format!("{e:#}")
+}
+
+const LOG_LIMIT: usize = 4000;
+const MANIFEST_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GameState {
+    pub id: String,
+    /// installing · launching · running · stopped
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<u64>,
+}
+
+#[derive(Serialize, Clone)]
+struct LogLine {
+    id: String,
+    line: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    version: &'static str,
+    data_dir: String,
+    /// Solo en desarrollo: se puede jugar sin cuenta (mundo de un jugador).
+    dev_offline: bool,
+}
+
+#[tauri::command]
+pub fn app_info(state: State<AppState>) -> AppInfo {
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        data_dir: paths::display(&state.paths.root),
+        dev_offline: cfg!(debug_assertions),
+    }
+}
+
+#[tauri::command]
+pub async fn list_versions(state: State<'_, AppState>) -> Res<version::Manifest> {
+    let mut cache = state.manifest.lock().await;
+    if let Some((at, m)) = cache.as_ref() {
+        if at.elapsed() < MANIFEST_TTL {
+            return Ok(m.clone());
+        }
+    }
+    let m = version::fetch_manifest(&state.http).await.map_err(err)?;
+    *cache = Some((std::time::Instant::now(), m.clone()));
+    Ok(m)
+}
+
+#[tauri::command]
+pub fn list_profiles(state: State<AppState>) -> Vec<profiles::Profile> {
+    profiles::list(&state.paths)
+}
+
+#[tauri::command]
+pub async fn create_profile(state: State<'_, AppState>, name: String, mc_version: String, loader: Option<String>) -> Res<profiles::Profile> {
+    let loader = loader.unwrap_or_else(|| "vanilla".into());
+    let loader_version = match loader.as_str() {
+        "vanilla" => None,
+        "fabric" => Some(fabric::latest_loader(&state.http, &mc_version).await.map_err(err)?),
+        other => return Err(format!("El cargador «{other}» todavía no está disponible")),
+    };
+    profiles::create(&state.paths, &name, &mc_version, &loader, loader_version).map_err(err)
+}
+
+#[tauri::command]
+pub fn update_profile(
+    state: State<AppState>,
+    id: String,
+    name: Option<String>,
+    ram_mb: Option<u32>,
+    hue: Option<u16>,
+    java_preset: Option<String>,
+    java_args: Option<String>,
+    java_source: Option<String>,
+    // 0 = la que pide la versión de Minecraft
+    java_major: Option<u32>,
+    java_path: Option<String>,
+) -> Res<profiles::Profile> {
+    let mut p = profiles::get(&state.paths, &id).map_err(err)?;
+    if let Some(s) = java_source {
+        if !crate::mc::jdks::SOURCES.contains(&s.as_str()) {
+            return Err(format!("Origen de Java desconocido: {s}"));
+        }
+        p.java_source = s;
+    }
+    if let Some(m) = java_major {
+        p.java_major = (m != 0).then_some(m);
+    }
+    if let Some(path) = java_path {
+        let path = path.trim().trim_matches('"').to_string();
+        if crate::mc::jdks::inspect(std::path::Path::new(&path)).is_none() {
+            return Err(format!("No hay un Java que funcione en «{path}» (tiene que ser la ruta a java.exe)"));
+        }
+        p.java_path = Some(path);
+    }
+    if let Some(j) = java_preset {
+        if !crate::mc::launch::JAVA_PRESETS.contains(&j.as_str()) {
+            return Err(format!("Perfil de Java desconocido: {j}"));
+        }
+        p.java_preset = j;
+    }
+    if let Some(a) = java_args {
+        let a = a.replace(['\r', '\n'], " ").trim().to_string();
+        crate::mc::launch::check_args(&a)?;
+        p.java_args = a;
+    }
+    if let Some(n) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+        p.name = n;
+    }
+    if let Some(r) = ram_mb {
+        p.ram_mb = r.clamp(1024, 32768);
+    }
+    if let Some(h) = hue {
+        p.hue = h % 360;
+    }
+    profiles::save(&state.paths, &p).map_err(err)?;
+    Ok(p)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaMajorOpt {
+    major: u32,
+    /// Versión exacta si ya la bajó Quark.
+    downloaded: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaSourceOpt {
+    source: &'static str,
+    label: &'static str,
+    majors: Vec<JavaMajorOpt>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaOptions {
+    /// Versión grande que pide esta versión de Minecraft.
+    required: u32,
+    sources: Vec<JavaSourceOpt>,
+    /// Javas encontrados en la PC.
+    detected: Vec<crate::mc::jdks::Found>,
+}
+
+/// Qué Javas se pueden elegir para un perfil.
+#[tauri::command]
+pub async fn java_options(state: State<'_, AppState>, profile_id: String) -> Res<JavaOptions> {
+    use crate::mc::jdks;
+    let p = profiles::get(&state.paths, &profile_id).map_err(err)?;
+    let version = crate::mc::install::load_version_json(&state.http, &state.paths, &p.mc_version).await.map_err(err)?;
+    let required = crate::mc::java::required_major(&version);
+    let sources = ["temurin", "zulu", "graalvm"]
+        .into_iter()
+        .map(|s| JavaSourceOpt {
+            source: s,
+            label: jdks::label(s),
+            majors: jdks::majors(s).iter().map(|&m| JavaMajorOpt { major: m, downloaded: jdks::installed(&state.paths, s, m).map(|(_, v)| v) }).collect(),
+        })
+        .collect();
+    let detected = tokio::task::spawn_blocking(jdks::detect).await.map_err(|e| e.to_string())?;
+    Ok(JavaOptions { required, sources, detected })
+}
+
+/// Texturas de Minecraft disponibles para usar de icono (vacío si no hay ninguna versión bajada).
+#[tauri::command]
+pub async fn list_mc_icons(state: State<'_, AppState>) -> Res<Vec<String>> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || crate::mc::icons::ensure_cache(&paths).unwrap_or_default()).await.map_err(|e| e.to_string())
+}
+
+/// `icon`: `mc:<textura>`, `random` (otra al azar) o nada (la inicial).
+#[tauri::command]
+pub fn set_profile_icon(state: State<AppState>, id: String, icon: Option<String>) -> Res<profiles::Profile> {
+    use crate::mc::icons;
+    let mut p = profiles::get(&state.paths, &id).map_err(err)?;
+    p.icon = match icon.as_deref() {
+        None => None,
+        Some("random") => {
+            let mut used: Vec<String> = profiles::list(&state.paths).into_iter().filter_map(|o| o.icon).collect();
+            used.extend(p.icon.clone());
+            Some(icons::random_mc(&state.paths, &used))
+        }
+        Some(s) if s.strip_prefix("mc:").is_some_and(|n| icons::MC_ICONS.contains(&n)) => Some(s.to_string()),
+        Some(_) => return Err("Icono inválido".into()),
+    };
+    profiles::save(&state.paths, &p).map_err(err)?;
+    Ok(p)
+}
+
+/// Imagen propia (PNG o JPG en base64): se recorta en cuadrado al centro.
+#[tauri::command]
+pub async fn upload_profile_icon(state: State<'_, AppState>, id: String, data: String) -> Res<profiles::Profile> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "Imagen dañada".to_string())?;
+    if bytes.len() > 20 * 1024 * 1024 {
+        return Err("La imagen pesa más de 20 MB".into());
+    }
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut p = profiles::get(&paths, &id)?;
+        crate::mc::icons::save_custom(&paths, &id, &bytes)?;
+        let n = p.icon.as_deref().and_then(|i| i.strip_prefix("custom:")).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+        p.icon = Some(format!("custom:{}", n + 1));
+        profiles::save(&paths, &p)?;
+        Ok::<_, anyhow::Error>(p)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(err)
+}
+
+#[tauri::command]
+pub fn delete_profile(state: State<AppState>, id: String) -> Res<()> {
+    if state.busy.lock().unwrap().contains(&id) {
+        return Err("El perfil está en uso: cerrá el juego primero".into());
+    }
+    state.logs.lock().unwrap().remove(&id);
+    profiles::delete(&state.paths, &id).map_err(err)
+}
+
+#[tauri::command]
+pub fn get_logs(state: State<AppState>, id: String) -> Vec<String> {
+    state.logs.lock().unwrap().get(&id).map(|l| l.iter().cloned().collect()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn running_profiles(state: State<AppState>) -> Vec<GameState> {
+    state
+        .running
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(id, r)| GameState { id: id.clone(), state: "running", code: None, error: None, started_ms: Some(r.started_ms) })
+        .collect()
+}
+
+#[tauri::command]
+pub fn open_game_dir(state: State<AppState>, id: String) -> Res<()> {
+    let dir = state.paths.game_dir(&id);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer").arg(&dir).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn stop_profile(state: State<AppState>, id: String) -> Res<()> {
+    let mut running = state.running.lock().unwrap();
+    let r = running.get_mut(&id).ok_or("El juego no está abierto")?;
+    if let Some(tx) = r.kill.take() {
+        let _ = tx.send(());
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Instalar y lanzar (en segundo plano; el estado llega por eventos)
+// ---------------------------------------------------------------------------
+
+fn emit_state(app: &AppHandle, s: GameState) {
+    let _ = app.emit("game-state", s);
+}
+
+fn push_log(app: &AppHandle, id: &str, line: String) {
+    let state = app.state::<AppState>();
+    {
+        let mut logs = state.logs.lock().unwrap();
+        let buf = logs.entry(id.to_string()).or_default();
+        if buf.len() >= LOG_LIMIT {
+            buf.pop_front();
+        }
+        buf.push_back(line.clone());
+    }
+    let _ = app.emit("game-log", LogLine { id: id.into(), line });
+}
+
+/// Toma el perfil para una tarea; falla si ya está ocupado.
+fn claim(state: &AppState, id: &str) -> Res<()> {
+    if !state.busy.lock().unwrap().insert(id.to_string()) {
+        return Err("Ese perfil ya está instalando o jugando".into());
+    }
+    Ok(())
+}
+
+fn install_emitter(app: &AppHandle) -> install::Emit {
+    // Como mucho ~8 eventos por segundo, salvo los cambios de etapa.
+    let app = app.clone();
+    let last = Arc::new(std::sync::Mutex::new(std::time::Instant::now() - std::time::Duration::from_secs(1)));
+    Arc::new(move |ev: install::InstallEvent| {
+        let done = ev.progress.files_total > 0 && ev.progress.files_done == ev.progress.files_total;
+        if ev.stage == "download" && !done {
+            let mut l = last.lock().unwrap();
+            if l.elapsed() < std::time::Duration::from_millis(120) {
+                return;
+            }
+            *l = std::time::Instant::now();
+        }
+        let _ = app.emit("install-progress", ev);
+    })
+}
+
+async fn do_prepare(app: &AppHandle, id: &str) -> anyhow::Result<(profiles::Profile, install::Prepared)> {
+    let state = app.state::<AppState>();
+    let mut p = profiles::get(&state.paths, id)?;
+    let prep = install::prepare(&state.http, &state.paths, &p, install_emitter(app)).await?;
+    if !p.installed {
+        p.installed = true;
+        profiles::save(&state.paths, &p)?;
+    }
+    Ok((p, prep))
+}
+
+#[tauri::command]
+pub async fn install_profile(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    profiles::ensure_ready(&profiles::get(&state.paths, &id).map_err(err)?).map_err(err)?;
+    claim(&state, &id)?;
+    emit_state(&app, GameState { id: id.clone(), state: "installing", code: None, error: None, started_ms: None });
+    let result = do_prepare(&app, &id).await;
+    state.busy.lock().unwrap().remove(&id);
+    let error = result.as_ref().err().map(|e| err_ref(e));
+    emit_state(&app, GameState { id: id.clone(), state: "stopped", code: None, error: error.clone(), started_ms: None });
+    match error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+fn err_ref(e: &anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+#[tauri::command]
+pub async fn launch_profile(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    profiles::ensure_ready(&profiles::get(&state.paths, &id).map_err(err)?).map_err(err)?;
+    let dev = cfg!(debug_assertions);
+    // Cuenta real si hay; en desarrollo, sin cuenta mientras no haya una lista para jugar.
+    let (auth, note) = match resolve_auth(&state).await {
+        Ok(Some(a)) => (a, None),
+        Ok(None) if dev => (launch::Auth::offline_dev("Player"), Some("sin cuenta (modo desarrollo)".to_string())),
+        Ok(None) => return Err("Iniciá sesión con tu cuenta de Microsoft para jugar".into()),
+        Err(e) if dev => (launch::Auth::offline_dev("Player"), Some(format!("sin cuenta (modo desarrollo): {}", err_ref(&e)))),
+        Err(e) => return Err(err_ref(&e)),
+    };
+    claim(&state, &id)?;
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = run_game(&app2, &id, auth, note).await {
+            let msg = err_ref(&e);
+            push_log(&app2, &id, format!("[Quark] {msg}"));
+            emit_state(&app2, GameState { id: id.clone(), state: "stopped", code: None, error: Some(msg), started_ms: None });
+        }
+        let state = app2.state::<AppState>();
+        state.busy.lock().unwrap().remove(&id);
+        state.running.lock().unwrap().remove(&id);
+    });
+    Ok(())
+}
+
+async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<String>) -> anyhow::Result<()> {
+    let state = app.state::<AppState>();
+    state.logs.lock().unwrap().remove(id);
+    emit_state(app, GameState { id: id.into(), state: "installing", code: None, error: None, started_ms: None });
+    let (mut profile, prep) = do_prepare(app, id).await?;
+
+    emit_state(app, GameState { id: id.into(), state: "launching", code: None, error: None, started_ms: None });
+    let cmd = launch::build(&state.paths, &profile, &prep, &auth);
+    push_log(app, id, format!("[Quark] Java: {}", cmd.java.display()));
+    let who = note.unwrap_or_else(|| format!("cuenta {}", auth.name));
+    push_log(app, id, format!("[Quark] Minecraft {} · {} MB de RAM · {who}", profile.mc_version, profile.ram_mb));
+    push_log(app, id, format!("[Quark] Arranque de Java «{}»: {}", profile.java_preset, launch::java_flags(&profile).join(" ")));
+
+    let mut child = {
+        let mut c = tokio::process::Command::new(&cmd.java);
+        c.args(&cmd.args).current_dir(&cmd.cwd).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+        #[cfg(windows)]
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c.spawn().map_err(|e| anyhow::anyhow!("No se pudo abrir Java ({}): {e}", cmd.java.display()))?
+    };
+
+    let started = profiles::now_ms();
+    let (kill_tx, kill_rx) = tokio::sync::oneshot::channel();
+    state.running.lock().unwrap().insert(id.into(), Running { started_ms: started, kill: Some(kill_tx) });
+    profile.last_played = Some(started);
+    let _ = profiles::save(&state.paths, &profile);
+    emit_state(app, GameState { id: id.into(), state: "running", code: None, error: None, started_ms: Some(started) });
+
+    for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>),
+                   child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)]
+        .into_iter()
+        .flatten()
+    {
+        let (app, id) = (app.clone(), id.to_string());
+        tauri::async_runtime::spawn(async move {
+            let mut lines = BufReader::new(stream).lines();
+            let mut xml = logxml::LogXml::default();
+            while let Ok(Some(line)) = lines.next_line().await {
+                for l in xml.push(&line) {
+                    push_log(&app, &id, l);
+                }
+            }
+        });
+    }
+
+    let (status, killed) = tokio::select! {
+        s = child.wait() => (s?, false),
+        _ = kill_rx => {
+            push_log(app, id, "[Quark] Cerrando el juego…".into());
+            let _ = child.kill().await;
+            (child.wait().await?, true)
+        }
+    };
+
+    // Tiempo jugado
+    let secs = profiles::now_ms().saturating_sub(started) / 1000;
+    if let Ok(mut p) = profiles::get(&state.paths, id) {
+        p.played_secs += secs;
+        let _ = profiles::save(&state.paths, &p);
+    }
+    crate::mc::stats::record(&state.paths, id, started, secs);
+    let code = status.code();
+    push_log(app, id, format!("[Quark] El juego se cerró (código {})", code.map(|c| c.to_string()).unwrap_or("?".into())));
+    let (incompatible, bad_jvm, broken_mod) = state.logs.lock().unwrap().get(id).map_or((false, false, None), |l| {
+        (
+            l.iter().any(|x| x.contains("Incompatible mods found") || x.contains("are incompatible with the game")),
+            l.iter().any(|x| {
+                x.contains("Unrecognized VM option")
+                    || x.contains("Could not create the Java Virtual Machine")
+                    || x.contains("Error occurred during initialization of VM")
+            }),
+            l.iter().find_map(|x| broken_mod_in(x)),
+        )
+    });
+    let error = match code {
+        _ if killed => None,
+        // Un mod que choca con otro al arrancar (mixins): no figura en ningún metadato.
+        Some(c) if c != 0 && broken_mod.is_some() => Some(format!(
+            "El mod «{}» no pudo cargar: suele pasar cuando choca con otro mod que toca lo mismo. \
+             Desactivalo (o el otro) en Contenido; en el registro está el detalle.",
+            broken_mod.unwrap_or_default()
+        )),
+        _ if bad_jvm => Some(
+            "Java no arrancó por los argumentos del perfil. En el registro dice cuál: corregilo en Ajustes → Java, \
+             o volvé al arranque Equilibrado sin argumentos propios."
+                .to_string(),
+        ),
+        _ if incompatible => Some(
+            "Fabric encontró mods incompatibles entre sí o con esta versión de Minecraft. En el registro dice cuál cambiar: \
+             elegí otra versión desde Contenido."
+                .to_string(),
+        ),
+        Some(0) | None => None,
+        Some(c) => Some(format!("Minecraft se cerró con un error (código {c}). Mirá el registro.")),
+    };
+    emit_state(app, GameState { id: id.into(), state: "stopped", code, error, started_ms: None });
+    Ok(())
+}
+
+/// Id del mod que rompió el arranque, si la línea del registro lo dice:
+/// "Mixin apply for mod particlerain failed…" o "…provided by 'c2me' at…".
+fn broken_mod_in(line: &str) -> Option<String> {
+    let id = if let Some(rest) = line.split("Mixin apply for mod ").nth(1) {
+        rest.split_whitespace().next()?
+    } else if line.contains("Could not execute entrypoint") {
+        line.split("provided by '").nth(1)?.split('\'').next()?
+    } else {
+        return None;
+    };
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn mod_roto_en_el_registro() {
+        use super::broken_mod_in;
+        assert_eq!(broken_mod_in("[Render thread/ERROR]: Mixin apply for mod particlerain failed particlerain.mixins.json:x").as_deref(), Some("particlerain"));
+        assert_eq!(
+            broken_mod_in("FormattedException: java.lang.RuntimeException: Could not execute entrypoint stage 'preLaunch' due to errors, provided by 'c2me' at 'x'!").as_deref(),
+            Some("c2me")
+        );
+        assert_eq!(broken_mod_in("[main/INFO]: Loading 175 mods:"), None);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cuenta de Microsoft
+// ---------------------------------------------------------------------------
+
+fn auth_from(a: &Account, s: &auth::McSession) -> launch::Auth {
+    launch::Auth {
+        name: a.display_name().to_string(),
+        uuid: a.mc_uuid.clone().unwrap_or_default(),
+        token: s.token.clone(),
+        xuid: a.xuid.clone(),
+        user_type: "msa".into(),
+        client_id: auth::CLIENT_ID.into(),
+    }
+}
+
+/// Token de Minecraft listo para lanzar. `None` si no hay cuenta.
+/// Renueva con el refresh guardado si el token en memoria vence en menos de 10 minutos.
+async fn resolve_auth(state: &AppState) -> anyhow::Result<Option<launch::Auth>> {
+    let Some(acc) = auth::load_account(&state.paths.root) else { return Ok(None) };
+    let mut session = state.session.lock().await;
+    if acc.status == AccountStatus::Ready {
+        if let Some(s) = session.as_ref() {
+            if s.expires_at > std::time::Instant::now() + std::time::Duration::from_secs(600) {
+                return Ok(Some(auth_from(&acc, s)));
+            }
+        }
+    }
+    let ms = auth::refresh_microsoft(&state.http).await?;
+    let (acc, sess) = auth::chain(&state.http, &ms, &|_| {}).await?;
+    auth::save_account(&state.paths.root, &acc)?;
+    match (acc.status.clone(), sess) {
+        (AccountStatus::Ready, Some(s)) => {
+            let a = auth_from(&acc, &s);
+            *session = Some(s);
+            Ok(Some(a))
+        }
+        (AccountStatus::NoGame, _) => anyhow::bail!("La cuenta {} no tiene Minecraft: Java Edition", acc.gamertag),
+        _ => Err(auth::MojangPending.into()),
+    }
+}
+
+#[tauri::command]
+pub fn account_get(state: State<AppState>) -> Option<Account> {
+    auth::load_account(&state.paths.root)
+}
+
+#[tauri::command]
+pub async fn account_login(app: AppHandle, state: State<'_, AppState>) -> Res<Account> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    {
+        let mut c = state.login_cancel.lock().unwrap();
+        if let Some(old) = c.take() {
+            let _ = old.send(()); // un login a la vez: el nuevo reemplaza al anterior
+        }
+        *c = Some(tx);
+    }
+    let app2 = app.clone();
+    let on_step = move |s: auth::Step| {
+        let _ = app2.emit("auth-step", s);
+    };
+    let result = async {
+        let ms = auth::login_microsoft(&state.http, rx, &on_step).await?;
+        let (acc, sess) = auth::chain(&state.http, &ms, &on_step).await?;
+        auth::save_account(&state.paths.root, &acc)?;
+        *state.session.lock().await = sess;
+        anyhow::Ok(acc)
+    }
+    .await;
+    state.login_cancel.lock().unwrap().take();
+    result.map_err(err)
+}
+
+#[tauri::command]
+pub fn account_cancel(state: State<AppState>) {
+    if let Some(tx) = state.login_cancel.lock().unwrap().take() {
+        let _ = tx.send(());
+    }
+}
+
+/// Vuelve a consultar Xbox y Minecraft con la sesión guardada (por ejemplo, para ver si Mojang ya aprobó).
+#[tauri::command]
+pub async fn account_refresh(state: State<'_, AppState>) -> Res<Account> {
+    let ms = auth::refresh_microsoft(&state.http).await.map_err(err)?;
+    let (acc, sess) = auth::chain(&state.http, &ms, &|_| {}).await.map_err(err)?;
+    auth::save_account(&state.paths.root, &acc).map_err(err)?;
+    *state.session.lock().await = sess;
+    Ok(acc)
+}
+
+#[tauri::command]
+pub async fn account_logout(state: State<'_, AppState>) -> Res<()> {
+    *state.session.lock().await = None;
+    auth::logout(&state.paths.root).map_err(err)
+}
+
+// ---------------------------------------------------------------------------
+// Modrinth y contenido de los perfiles
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn modrinth_search(
+    state: State<'_, AppState>,
+    profile_id: String,
+    query: String,
+    kind: String,
+    offset: Option<u64>,
+) -> Res<modrinth::SearchPage> {
+    let p = profiles::get(&state.paths, &profile_id).map_err(err)?;
+    modrinth::search(&state.modrinth, &state.modrinth_cache, &query, &kind, &p, offset.unwrap_or(0)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn modrinth_install(state: State<'_, AppState>, profile_id: String, project_id: String) -> Res<Vec<String>> {
+    modrinth::install(&state.modrinth, &state.paths, &profile_id, &project_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn content_list(state: State<AppState>, profile_id: String) -> Vec<modrinth::Item> {
+    modrinth::list(&state.paths, &profile_id)
+}
+
+#[tauri::command]
+pub fn content_remove(state: State<AppState>, profile_id: String, project_id: String) -> Res<()> {
+    modrinth::remove(&state.paths, &profile_id, &project_id).map_err(err)
+}
+
+#[tauri::command]
+pub fn content_toggle(state: State<AppState>, profile_id: String, project_id: String, enabled: bool) -> Res<()> {
+    modrinth::toggle(&state.paths, &profile_id, &project_id, enabled).map_err(err)
+}
+
+#[tauri::command]
+pub async fn content_versions(state: State<'_, AppState>, profile_id: String, project_id: String, all: Option<bool>) -> Res<Vec<modrinth::VersionOpt>> {
+    modrinth::versions(&state.modrinth, &state.paths, &profile_id, &project_id, all.unwrap_or(false)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn content_enrich(state: State<'_, AppState>, profile_id: String) -> Res<Vec<modrinth::Item>> {
+    modrinth::enrich(&state.modrinth, &state.paths, &profile_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn content_set_version(
+    state: State<'_, AppState>,
+    profile_id: String,
+    project_id: String,
+    version_id: String,
+    strict: Option<bool>,
+) -> Res<modrinth::SetResult> {
+    modrinth::set_version(&state.modrinth, &state.paths, &profile_id, &project_id, &version_id, strict.unwrap_or(false)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn content_check_updates(state: State<'_, AppState>, profile_id: String, force: Option<bool>) -> Res<modrinth::UpdateCheck> {
+    modrinth::updates(&state.modrinth, &state.paths, &profile_id, force.unwrap_or(false)).await.map_err(err)
+}
+
+/// Abre la página del proyecto en Modrinth (solo ese dominio).
+#[tauri::command]
+pub fn open_modrinth(project_id: String) -> Res<()> {
+    if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("Id inválido".into());
+    }
+    open::that_detached(format!("https://modrinth.com/project/{project_id}")).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Capturas de pantalla
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn profile_stats(state: State<'_, AppState>, profile_id: String) -> Res<crate::mc::stats::Stats> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || crate::mc::stats::get(&paths, &profile_id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn list_screenshots(state: State<AppState>, profile_id: String) -> Res<Vec<shots::Shot>> {
+    shots::list(&state.paths, &profile_id).map_err(err)
+}
+
+#[tauri::command]
+pub fn open_screenshots_dir(state: State<AppState>, profile_id: String) -> Res<()> {
+    shots::safe(&profile_id).map_err(err)?;
+    let dir = state.paths.game_dir(&profile_id).join("screenshots");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer").arg(&dir).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Modpacks (Modrinth y .mrpack local)
+// ---------------------------------------------------------------------------
+
+use crate::mc::{modpacks, mrpack};
+
+const MAX_PACK_BYTES: usize = 300 * 1024 * 1024;
+
+fn decode_pack(data: &str) -> Res<Vec<u8>> {
+    use base64::Engine;
+    if data.len() > MAX_PACK_BYTES / 3 * 4 + 4 {
+        return Err("El modpack pesa más de 300 MB".into());
+    }
+    base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "El archivo está dañado".to_string())
+}
+
+#[tauri::command]
+pub async fn modpack_search(state: State<'_, AppState>, query: String, offset: Option<u64>) -> Res<modpacks::PackPage> {
+    modpacks::search(&state.modrinth, &state.modrinth_cache, &query, offset.unwrap_or(0)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn modpack_detail(state: State<'_, AppState>, project_id: String) -> Res<modpacks::PackDetail> {
+    modpacks::detail(&state.modrinth, &state.modrinth_cache, &project_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn modpack_summary(state: State<'_, AppState>, version_id: String) -> Res<modpacks::PackSummary> {
+    let bytes = modpacks::mrpack_bytes(&state.http, &state.paths, &version_id).await.map_err(err)?;
+    let index = mrpack::read_index(&bytes).map_err(err)?;
+    Ok(modpacks::summarize(&index))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileSummary {
+    /// Con esto se instala después, sin volver a mandar el archivo.
+    pub token: String,
+    pub summary: modpacks::PackSummary,
+}
+
+/// Lee un `.mrpack` local (base64) fuera del hilo principal y lo deja guardado para instalarlo.
+#[tauri::command]
+pub async fn modpack_file_summary(state: State<'_, AppState>, data: String) -> Res<FileSummary> {
+    let (bytes, summary) = tokio::task::spawn_blocking(move || -> Res<_> {
+        let bytes = decode_pack(&data)?;
+        let index = mrpack::read_index(&bytes).map_err(err)?;
+        Ok((bytes, modpacks::summarize(&index)))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let token = format!("{:016x}", rand::random::<u64>());
+    *state.pack_file.lock().unwrap() = Some((token.clone(), Arc::new(bytes)));
+    Ok(FileSummary { token, summary })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PackSource {
+    #[serde(rename_all = "camelCase")]
+    Modrinth { project_id: String, version_id: String },
+    File { token: String },
+}
+
+/// Crea el perfil del modpack y lo instala en segundo plano (el progreso llega por eventos,
+/// como cualquier instalación). El perfil queda reservado desde que se crea y marcado
+/// `pack_pending` hasta que bajan todos sus archivos; si algo falla, se borra.
+#[tauri::command]
+pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source: PackSource) -> Res<profiles::Profile> {
+    let (bytes, title, icon, pack) = match source {
+        PackSource::Modrinth { project_id, version_id } => {
+            let d = modpacks::detail(&state.modrinth, &state.modrinth_cache, &project_id).await.map_err(err)?;
+            let bytes = modpacks::mrpack_bytes(&state.http, &state.paths, &version_id).await.map_err(err)?;
+            let pack = profiles::PackRef { source: "modrinth".into(), project_id: Some(d.project_id.clone()), version_id: Some(version_id) };
+            (Arc::new(bytes), Some(d.title), d.icon_url, pack)
+        }
+        PackSource::File { token } => {
+            let bytes = match state.pack_file.lock().unwrap().as_ref() {
+                Some((t, b)) if *t == token => b.clone(),
+                _ => return Err("Volvé a elegir el archivo del modpack".into()),
+            };
+            (bytes, None, None, profiles::PackRef { source: "file".into(), project_id: None, version_id: None })
+        }
+    };
+    let index = mrpack::read_index(&bytes).map_err(err)?;
+    let p = mrpack::create_profile(&state.paths, &index, title, pack).map_err(err)?;
+    if let Err(e) = claim(&state, &p.id) {
+        let _ = profiles::delete(&state.paths, &p.id);
+        return Err(e);
+    }
+    let id = p.id.clone();
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        emit_state(&app2, GameState { id: id.clone(), state: "installing", code: None, error: None, started_ms: None });
+        let state = app2.state::<AppState>();
+        let result = async {
+            if let Some(url) = icon {
+                mrpack::apply_icon(&state.http, &state.paths, &id, &url).await;
+            }
+            // Sin do_prepare: ese marca el perfil como instalado antes de bajar los mods.
+            let profile = profiles::get(&state.paths, &id)?;
+            install::prepare(&state.http, &state.paths, &profile, install_emitter(&app2)).await?;
+            mrpack::install_files(&state.http, &state.paths, &id, &bytes, install_emitter(&app2)).await
+        }
+        .await;
+        let mut error = result.as_ref().err().map(err_ref);
+        if let Some(e) = error.as_mut() {
+            if profiles::delete(&state.paths, &id).is_err() {
+                e.push_str(" · No se pudo borrar el perfil a medio instalar: borralo desde sus ajustes.");
+            }
+        }
+        state.busy.lock().unwrap().remove(&id);
+        emit_state(&app2, GameState { id: id.clone(), state: "stopped", code: None, error, started_ms: None });
+    });
+    Ok(p)
+}
+
+/// Links de las descripciones de Modrinth: siempre en el navegador del sistema.
+#[tauri::command]
+pub fn open_url(url: String) -> Res<()> {
+    let ok = url::Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+    if !ok {
+        return Err("Link inválido".into());
+    }
+    open::that_detached(url).map_err(|e| e.to_string())
+}

@@ -1,0 +1,886 @@
+//! Modrinth: búsqueda e instalación de mods, resource packs y shaders en un perfil.
+//! API abierta (sin key). Pide un User-Agent propio y permite ~300 pedidos por minuto.
+//! Docs: https://docs.modrinth.com/api/
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::download::{self, Job};
+use super::fabricmeta::{self, ModMeta};
+use super::paths::Paths;
+use super::profiles::{self, Profile};
+
+pub(crate) const API: &str = "https://api.modrinth.com/v2";
+const USER_AGENT: &str = concat!("Mauri9291/quark-launcher/", env!("CARGO_PKG_VERSION"), " (github.com/Mauri9291/quark-launcher)");
+const CACHE_TTL: Duration = Duration::from_secs(300);
+
+pub fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(60))
+        .build()
+        .expect("cliente http de Modrinth")
+}
+
+/// mod · resourcepack · shader
+pub fn folder_for(kind: &str) -> Option<&'static str> {
+    match kind {
+        "mod" => Some("mods"),
+        "resourcepack" => Some("resourcepacks"),
+        "shader" => Some("shaderpacks"),
+        _ => None,
+    }
+}
+
+/// Qué "loader" de Modrinth corresponde a cada tipo de contenido en este perfil.
+fn loaders_for(kind: &str, profile: &Profile) -> Result<Vec<String>> {
+    match kind {
+        "mod" => {
+            if profile.loader == "vanilla" {
+                bail!("Los mods necesitan un perfil con Fabric");
+            }
+            Ok(vec![profile.loader.clone()])
+        }
+        "resourcepack" => Ok(vec!["minecraft".into()]),
+        "shader" => {
+            if profile.loader == "vanilla" {
+                bail!("Los shaders necesitan un perfil con Fabric (y el mod Iris)");
+            }
+            Ok(vec!["iris".into(), "optifine".into(), "canvas".into()])
+        }
+        other => bail!("Tipo de contenido no soportado: {other}"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pedidos (con un reintento si Modrinth pide esperar) y caché corta
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+pub struct Cache {
+    map: HashMap<String, (Instant, Value)>,
+}
+
+pub(crate) async fn get_json(client: &reqwest::Client, url: &str) -> Result<Value> {
+    for attempt in 0..2 {
+        let resp = client.get(url).send().await.context("No hay conexión con Modrinth")?;
+        if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS && attempt == 0 {
+            let wait = resp
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(5)
+                .min(30);
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            continue;
+        }
+        let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            bail!("Modrinth no encontró ese proyecto");
+        }
+        if !status.is_success() {
+            bail!("Modrinth respondió {status}");
+        }
+        return Ok(resp.json().await?);
+    }
+    bail!("Modrinth está recibiendo demasiados pedidos: probá en un rato")
+}
+
+pub(crate) async fn cached(client: &reqwest::Client, cache: &tokio::sync::Mutex<Cache>, url: String) -> Result<Value> {
+    if let Some((at, v)) = cache.lock().await.map.get(&url) {
+        if at.elapsed() < CACHE_TTL {
+            return Ok(v.clone());
+        }
+    }
+    let v = get_json(client, &url).await?;
+    let mut c = cache.lock().await;
+    if c.map.len() > 300 {
+        c.map.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);
+    }
+    c.map.insert(url, (Instant::now(), v.clone()));
+    Ok(v)
+}
+
+pub(crate) fn enc(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Búsqueda
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hit {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub author: String,
+    pub description: String,
+    pub icon_url: Option<String>,
+    pub downloads: u64,
+    pub categories: Vec<String>,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchPage {
+    pub hits: Vec<Hit>,
+    pub total: u64,
+    pub offset: u64,
+}
+
+pub async fn search(
+    client: &reqwest::Client,
+    cache: &tokio::sync::Mutex<Cache>,
+    query: &str,
+    kind: &str,
+    profile: &Profile,
+    offset: u64,
+) -> Result<SearchPage> {
+    let loaders = loaders_for(kind, profile)?;
+    let mut facets = vec![
+        vec![format!("project_type:{kind}")],
+        vec![format!("versions:{}", profile.mc_version)],
+    ];
+    if kind != "resourcepack" {
+        facets.push(loaders.iter().map(|l| format!("categories:{l}")).collect());
+    }
+    let facets = serde_json::to_string(&facets)?;
+    let index = if query.trim().is_empty() { "downloads" } else { "relevance" };
+    let url = format!(
+        "{API}/search?query={}&facets={}&index={index}&limit=20&offset={offset}",
+        enc(query.trim()),
+        enc(&facets)
+    );
+    let v = cached(client, cache, url).await?;
+    let s = |x: &Value| x.as_str().unwrap_or_default().to_string();
+    let hits = v["hits"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|h| Hit {
+                    project_id: s(&h["project_id"]),
+                    slug: s(&h["slug"]),
+                    title: s(&h["title"]),
+                    author: s(&h["author"]),
+                    description: s(&h["description"]),
+                    icon_url: h["icon_url"].as_str().filter(|u| !u.is_empty()).map(Into::into),
+                    downloads: h["downloads"].as_u64().unwrap_or(0),
+                    categories: h["display_categories"]
+                        .as_array()
+                        .or(h["categories"].as_array())
+                        .map(|c| c.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                        .unwrap_or_default(),
+                    kind: s(&h["project_type"]),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(SearchPage { hits, total: v["total_hits"].as_u64().unwrap_or(0), offset })
+}
+
+// ---------------------------------------------------------------------------
+// Contenido instalado en un perfil (`instances/<id>/content.json`)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub project_id: String,
+    pub version_id: String,
+    pub title: String,
+    pub version_number: String,
+    pub kind: String,
+    pub file: String,
+    pub icon_url: Option<String>,
+    pub enabled: bool,
+    /// Se instaló como dependencia de otro.
+    #[serde(default)]
+    pub dependency: bool,
+    /// Usuario de Modrinth dueño del proyecto.
+    #[serde(default)]
+    pub author: Option<String>,
+    /// Fecha de publicación de la versión instalada (AAAA-MM-DD).
+    #[serde(default)]
+    pub published: Option<String>,
+}
+
+fn content_file(paths: &Paths, profile: &str) -> PathBuf {
+    paths.instance_dir(profile).join("content.json")
+}
+
+pub fn list(paths: &Paths, profile: &str) -> Vec<Item> {
+    std::fs::read(content_file(paths, profile))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Suma entradas al registro sin repetir proyecto (lo instalado por un modpack).
+pub fn add_items(paths: &Paths, profile: &str, new: Vec<Item>) -> Result<()> {
+    let mut items = list(paths, profile);
+    for it in new {
+        if !items.iter().any(|i| i.project_id == it.project_id) {
+            items.push(it);
+        }
+    }
+    save(paths, profile, &items)
+}
+
+fn save(paths: &Paths, profile: &str, items: &[Item]) -> Result<()> {
+    std::fs::write(content_file(paths, profile), serde_json::to_vec_pretty(items)?)?;
+    Ok(())
+}
+
+fn item_path(paths: &Paths, profile: &str, it: &Item) -> Option<PathBuf> {
+    let dir = paths.game_dir(profile).join(folder_for(&it.kind)?);
+    let name = if it.enabled { it.file.clone() } else { format!("{}.disabled", it.file) };
+    Some(dir.join(name))
+}
+
+/// Nombre de archivo seguro (sin rutas).
+pub(crate) fn safe_name(name: &str) -> Result<String> {
+    let n = std::path::Path::new(name).file_name().and_then(|f| f.to_str()).unwrap_or_default();
+    if n.is_empty() || n.starts_with('.') {
+        bail!("Nombre de archivo inválido: {name}");
+    }
+    Ok(n.to_string())
+}
+
+pub fn remove(paths: &Paths, profile: &str, project_id: &str) -> Result<()> {
+    let mut items = list(paths, profile);
+    if let Some(pos) = items.iter().position(|i| i.project_id == project_id) {
+        let it = items.remove(pos);
+        if let Some(p) = item_path(paths, profile, &it) {
+            let _ = std::fs::remove_file(p);
+        }
+        save(paths, profile, &items)?;
+    }
+    Ok(())
+}
+
+pub fn toggle(paths: &Paths, profile: &str, project_id: &str, enabled: bool) -> Result<()> {
+    let mut items = list(paths, profile);
+    let Some(it) = items.iter_mut().find(|i| i.project_id == project_id) else { bail!("No está instalado") };
+    if it.enabled == enabled {
+        return Ok(());
+    }
+    let from = item_path(paths, profile, it).context("Tipo sin carpeta")?;
+    it.enabled = enabled;
+    let to = item_path(paths, profile, it).context("Tipo sin carpeta")?;
+    std::fs::rename(&from, &to).with_context(|| format!("No se pudo renombrar {}", from.display()))?;
+    save(paths, profile, &items)
+}
+
+// ---------------------------------------------------------------------------
+// Instalación (con dependencias obligatorias y chequeo de compatibilidad)
+// ---------------------------------------------------------------------------
+
+/// Cuántas versiones probar como máximo antes de rendirse (cada prueba baja un jar).
+const MAX_TRIES: usize = 8;
+
+/// Versiones para la versión de Minecraft y el cargador del perfil, ordenadas para elegir:
+/// primero las estables (de la más nueva a la más vieja), después las beta y alfa.
+async fn candidates(client: &reqwest::Client, project: &str, kind: &str, profile: &Profile) -> Result<Vec<Value>> {
+    let loaders = serde_json::to_string(&loaders_for(kind, profile)?)?;
+    let games = serde_json::to_string(&[&profile.mc_version])?;
+    let url = format!("{API}/project/{project}/version?loaders={}&game_versions={}", enc(&loaders), enc(&games));
+    let mut arr = get_json(client, &url).await?.as_array().cloned().unwrap_or_default();
+    arr.sort_by(|a, b| {
+        let rel = |v: &Value| v["version_type"] == "release";
+        rel(b).cmp(&rel(a)).then(b["date_published"].as_str().cmp(&a["date_published"].as_str()))
+    });
+    if arr.is_empty() {
+        bail!("No hay una versión para Minecraft {} con {}", profile.mc_version, profile.loader);
+    }
+    Ok(arr)
+}
+
+/// Archivo principal de una versión de Modrinth: (url, nombre, sha1, tamaño).
+pub(crate) fn primary_file(version: &Value) -> Result<(String, String, Option<String>, Option<u64>)> {
+    let files = version["files"].as_array().cloned().unwrap_or_default();
+    let f = files
+        .iter()
+        .find(|f| f["primary"].as_bool() == Some(true))
+        .or(files.first())
+        .ok_or_else(|| anyhow!("La versión no trae archivos"))?;
+    Ok((
+        f["url"].as_str().context("Archivo sin url")?.into(),
+        safe_name(f["filename"].as_str().unwrap_or_default())?,
+        f["hashes"]["sha1"].as_str().map(Into::into),
+        f["size"].as_u64(),
+    ))
+}
+
+async fn fetch_file(client: &reqwest::Client, url: String, dest: PathBuf, sha1: Option<String>, size: Option<u64>) -> Result<()> {
+    download::run(client, vec![Job { url, path: dest, sha1, size }], std::sync::Arc::new(|_| {})).await
+}
+
+/// Baja (o reusa) el jar de una versión en `cache/modrinth/<versión>/`. Devuelve (ruta, nombre).
+async fn fetch_cached(client: &reqwest::Client, paths: &Paths, version: &Value) -> Result<(PathBuf, String)> {
+    let (url, filename, sha1, size) = primary_file(version)?;
+    let vid = safe_name(version["id"].as_str().unwrap_or("sin-id"))?;
+    let path = paths.root.join("cache").join("modrinth").join(vid).join(&filename);
+    fetch_file(client, url, path.clone(), sha1, size).await?;
+    Ok((path, filename))
+}
+
+/// Metadatos de Fabric de los mods activos del perfil (también los copiados a mano),
+/// salvo el archivo `skip` (el del mod que se está cambiando).
+/// También incluye el Fabric Loader del perfil, para revisar lo que piden los mods.
+fn installed_metas(paths: &Paths, profile_id: &str, skip: Option<&str>) -> Vec<ModMeta> {
+    let mut out: Vec<ModMeta> = profiles::get(paths, profile_id)
+        .ok()
+        .and_then(|p| p.loader_version)
+        .map(|lv| vec![fabricmeta::loader_meta(&lv)])
+        .unwrap_or_default();
+    let dir = paths.game_dir(profile_id).join("mods");
+    let Ok(rd) = std::fs::read_dir(&dir) else { return out };
+    out.extend(
+        rd.flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".jar"))
+            .filter(|e| skip.is_none_or(|s| e.file_name().to_string_lossy() != s))
+            .filter_map(|e| fabricmeta::read_jar(&e.path())),
+    );
+    out
+}
+
+/// Motivo por el que una versión (ya bajada) no anda con el perfil, si lo hay.
+fn conflict_of(jar: &std::path::Path, installed: &[ModMeta]) -> Option<String> {
+    fabricmeta::read_jar(jar).and_then(|m| fabricmeta::conflict(&m, installed))
+}
+
+/// Elige la versión más nueva (estable primero) que no choque con lo instalado.
+/// Devuelve la versión, el jar en caché y su nombre de archivo.
+async fn pick_version(
+    client: &reqwest::Client,
+    paths: &Paths,
+    profile: &Profile,
+    project: &str,
+    kind: &str,
+    title: &str,
+) -> Result<(Value, PathBuf, String)> {
+    let list = candidates(client, project, kind, profile).await.map_err(|e| anyhow!("{title}: {e:#}"))?;
+    if kind != "mod" {
+        let (p, f) = fetch_cached(client, paths, &list[0]).await?;
+        return Ok((list[0].clone(), p, f));
+    }
+    let installed = installed_metas(paths, &profile.id, None);
+    let mut first_reason = None;
+    for v in list.iter().take(MAX_TRIES) {
+        let (p, f) = fetch_cached(client, paths, v).await?;
+        match conflict_of(&p, &installed) {
+            None => return Ok((v.clone(), p, f)),
+            Some(r) => {
+                first_reason.get_or_insert(format!("{} {r}", v["version_number"].as_str().unwrap_or("?")));
+            }
+        }
+    }
+    bail!(
+        "{title}: ninguna versión para {} anda con tus mods ({}). Cambiá ese mod a otra versión desde Contenido.",
+        profile.mc_version,
+        first_reason.unwrap_or_default()
+    )
+}
+
+/// Dependencias obligatorias de una versión que todavía no están en el perfil.
+fn missing_deps(version: &Value, items: &[Item]) -> Vec<String> {
+    version["dependencies"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter(|d| d["dependency_type"] == "required")
+        .filter_map(|d| d["project_id"].as_str().map(String::from))
+        .filter(|pid| !items.iter().any(|i| &i.project_id == pid))
+        .collect()
+}
+
+pub(crate) fn date_of(version: &Value) -> Option<String> {
+    version["date_published"].as_str().map(|d| d.chars().take(10).collect())
+}
+
+/// Usuario dueño del proyecto (o el primero del equipo).
+pub(crate) async fn author_of(client: &reqwest::Client, project: &str) -> Option<String> {
+    let members = get_json(client, &format!("{API}/project/{project}/members")).await.ok()?;
+    let arr = members.as_array()?;
+    let pick = arr.iter().find(|m| m["role"] == "Owner" || m["is_owner"] == true).or(arr.first())?;
+    pick["user"]["username"].as_str().map(String::from)
+}
+
+/// Instala un proyecto y sus dependencias obligatorias. Devuelve los títulos instalados.
+pub async fn install(client: &reqwest::Client, paths: &Paths, profile_id: &str, project: &str) -> Result<Vec<String>> {
+    install_many(client, paths, profile_id, vec![(project.to_string(), false)]).await
+}
+
+/// Cola de (proyecto, es dependencia).
+async fn install_many(
+    client: &reqwest::Client,
+    paths: &Paths,
+    profile_id: &str,
+    mut queue: Vec<(String, bool)>,
+) -> Result<Vec<String>> {
+    let profile = profiles::get(paths, profile_id)?;
+    let mut items = list(paths, profile_id);
+    let mut installed = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    while let Some((pid, is_dep)) = queue.pop() {
+        if !seen.insert(pid.clone()) {
+            continue;
+        }
+        let info = get_json(client, &format!("{API}/project/{pid}")).await?;
+        let real_id = info["id"].as_str().unwrap_or(&pid).to_string();
+        if items.iter().any(|i| i.project_id == real_id) {
+            continue; // ya está
+        }
+        let kind = info["project_type"].as_str().unwrap_or("mod").to_string();
+        let folder = folder_for(&kind).ok_or_else(|| anyhow!("Quark todavía no instala contenido de tipo «{kind}»"))?;
+        let title = info["title"].as_str().unwrap_or(&pid).to_string();
+
+        let (version, cached, filename) = pick_version(client, paths, &profile, &real_id, &kind, &title).await?;
+        let dest_dir = paths.game_dir(profile_id).join(folder);
+        std::fs::create_dir_all(&dest_dir)?;
+        std::fs::copy(&cached, dest_dir.join(&filename))?;
+
+        items.push(Item {
+            project_id: real_id.clone(),
+            version_id: version["id"].as_str().unwrap_or_default().into(),
+            title: title.clone(),
+            version_number: version["version_number"].as_str().unwrap_or_default().into(),
+            kind,
+            file: filename,
+            icon_url: info["icon_url"].as_str().filter(|u| !u.is_empty()).map(Into::into),
+            enabled: true,
+            dependency: is_dep,
+            author: author_of(client, &real_id).await,
+            published: date_of(&version),
+        });
+        save(paths, profile_id, &items)?;
+        installed.push(title);
+        queue.extend(missing_deps(&version, &items).into_iter().map(|d| (d, true)));
+    }
+    Ok(installed)
+}
+
+/// Le falta algo que se completa desde Modrinth. Lo que trae un modpack entra sin número de
+/// versión, título real ni ícono (el índice del pack solo da el nombre del archivo).
+fn needs_enrich(it: &Item) -> bool {
+    it.version_number.is_empty() || it.author.is_none() || it.published.is_none()
+}
+
+/// Pide `/{endpoint}?ids=[...]` en tandas (la API acepta listas, no hace falta un pedido por mod).
+async fn bulk(client: &reqwest::Client, endpoint: &str, ids: &[String]) -> Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for chunk in ids.chunks(100) {
+        let v = get_json(client, &format!("{API}/{endpoint}?ids={}", enc(&serde_json::to_string(chunk)?))).await?;
+        out.extend(v.as_array().cloned().unwrap_or_default());
+    }
+    Ok(out)
+}
+
+/// Completa título, ícono, número de versión, autor y fecha de lo que no los tiene
+/// (contenido de modpacks y lo instalado antes de que existieran esos campos).
+/// Tres pedidos en total: proyectos, versiones y equipos.
+pub async fn enrich(client: &reqwest::Client, paths: &Paths, profile_id: &str) -> Result<Vec<Item>> {
+    let mut items = list(paths, profile_id);
+    let missing: Vec<usize> = (0..items.len()).filter(|&i| needs_enrich(&items[i])).collect();
+    if missing.is_empty() {
+        return Ok(items);
+    }
+    let pids: Vec<String> = missing.iter().map(|&i| items[i].project_id.clone()).collect();
+    let vids: Vec<String> = missing.iter().map(|&i| items[i].version_id.clone()).collect();
+    let projects: HashMap<String, Value> =
+        bulk(client, "projects", &pids).await?.into_iter().filter_map(|p| Some((p["id"].as_str()?.to_string(), p))).collect();
+    let versions: HashMap<String, Value> =
+        bulk(client, "versions", &vids).await?.into_iter().filter_map(|v| Some((v["id"].as_str()?.to_string(), v))).collect();
+
+    // Autor = dueño del equipo de cada proyecto (o el primer miembro)
+    let mut teams: Vec<String> = projects.values().filter_map(|p| p["team"].as_str().map(String::from)).collect();
+    teams.sort();
+    teams.dedup();
+    let owners: HashMap<String, String> = bulk(client, "teams", &teams)
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|members| {
+            let arr = members.as_array()?;
+            let pick = arr.iter().find(|m| m["role"] == "Owner" || m["is_owner"] == true).or(arr.first())?;
+            Some((pick["team_id"].as_str()?.to_string(), pick["user"]["username"].as_str()?.to_string()))
+        })
+        .collect();
+
+    for &i in &missing {
+        let it = &mut items[i];
+        if let Some(p) = projects.get(&it.project_id) {
+            if let Some(t) = p["title"].as_str().filter(|t| !t.is_empty()) {
+                it.title = t.into();
+            }
+            if it.icon_url.is_none() {
+                it.icon_url = p["icon_url"].as_str().filter(|u| !u.is_empty()).map(Into::into);
+            }
+            if it.author.is_none() {
+                it.author = p["team"].as_str().and_then(|t| owners.get(t)).cloned();
+            }
+        }
+        if let Some(v) = versions.get(&it.version_id) {
+            if it.version_number.is_empty() {
+                it.version_number = v["version_number"].as_str().unwrap_or_default().into();
+            }
+            if it.published.is_none() {
+                it.published = date_of(v);
+            }
+        }
+    }
+    save(paths, profile_id, &items)?;
+    Ok(items)
+}
+
+// ---------------------------------------------------------------------------
+// Versiones y actualizaciones
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionOpt {
+    pub id: String,
+    pub version_number: String,
+    /// release · beta · alpha
+    pub channel: String,
+    pub date: String,
+    /// Versiones de Minecraft para las que está publicada.
+    pub game_versions: Vec<String>,
+    /// Está publicada para la versión de Minecraft del perfil.
+    pub compatible: bool,
+}
+
+fn version_opt(v: &Value, mc: &str) -> VersionOpt {
+    let s = |x: &Value| x.as_str().unwrap_or_default().to_string();
+    let game_versions: Vec<String> = v["game_versions"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    VersionOpt {
+        id: s(&v["id"]),
+        version_number: s(&v["version_number"]),
+        channel: v["version_type"].as_str().unwrap_or("release").into(),
+        date: s(&v["date_published"]).chars().take(10).collect(),
+        compatible: game_versions.iter().any(|g| g == mc),
+        game_versions,
+    }
+}
+
+/// Versiones de un proyecto para el cargador del perfil, de la más nueva a la más vieja.
+/// `all = false`: solo las publicadas para la versión de Minecraft del perfil.
+/// `all = true`: todas (las de otras versiones de Minecraft vienen con `compatible = false`).
+pub async fn versions(client: &reqwest::Client, paths: &Paths, profile_id: &str, project: &str, all: bool) -> Result<Vec<VersionOpt>> {
+    let profile = profiles::get(paths, profile_id)?;
+    let it = list(paths, profile_id).into_iter().find(|i| i.project_id == project).context("No está instalado")?;
+    let loaders = serde_json::to_string(&loaders_for(&it.kind, &profile)?)?;
+    let mut url = format!("{API}/project/{project}/version?loaders={}", enc(&loaders));
+    if !all {
+        url.push_str(&format!("&game_versions={}", enc(&serde_json::to_string(&[&profile.mc_version])?)));
+    }
+    let arr = get_json(client, &url).await?;
+    let mut out: Vec<VersionOpt> =
+        arr.as_array().map(|a| a.iter().map(|v| version_opt(v, &profile.mc_version)).collect()).unwrap_or_default();
+    // Primero las de esta versión de Minecraft; dentro de cada grupo, la más nueva arriba.
+    out.sort_by(|a, b| b.compatible.cmp(&a.compatible).then(b.date.cmp(&a.date)));
+    Ok(out)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetResult {
+    /// Dependencias que se agregaron.
+    pub added: Vec<String>,
+    /// La versión elegida choca con otro mod (se aplica igual: la eligió el usuario).
+    pub warning: Option<String>,
+}
+
+/// Cambia un proyecto instalado a otra versión (más nueva o más vieja) y suma dependencias nuevas.
+/// `strict` (actualizaciones): si la versión choca con lo que hay ahora, no se aplica y da error.
+/// Sin `strict` (elegir a mano): se aplica igual y vuelve el aviso.
+pub async fn set_version(client: &reqwest::Client, paths: &Paths, profile_id: &str, project: &str, version_id: &str, strict: bool) -> Result<SetResult> {
+    let mut items = list(paths, profile_id);
+    let pos = items.iter().position(|i| i.project_id == project).context("No está instalado")?;
+    if items[pos].version_id == version_id {
+        return Ok(SetResult { added: Vec::new(), warning: None });
+    }
+    let version = get_json(client, &format!("{API}/version/{version_id}")).await?;
+    if version["project_id"].as_str() != Some(project) {
+        bail!("Esa versión es de otro proyecto");
+    }
+    let old = items[pos].clone();
+    let folder = folder_for(&old.kind).context("Tipo sin carpeta")?;
+    let dir = paths.game_dir(profile_id).join(folder);
+    let (cached, filename) = fetch_cached(client, paths, &version).await.map_err(|e| anyhow!("{}: {e:#}", old.title))?;
+
+    let warning = if old.kind == "mod" {
+        conflict_of(&cached, &installed_metas(paths, profile_id, Some(&old.file)))
+            .map(|r| format!("{} {} {r}", old.title, version["version_number"].as_str().unwrap_or("")))
+    } else {
+        None
+    };
+    if strict {
+        if let Some(w) = &warning {
+            bail!("{w}");
+        }
+    }
+
+    // Se copia la nueva y recién después se borra la vieja.
+    let new_name = if old.enabled { filename.clone() } else { format!("{filename}.disabled") };
+    let old_path = item_path(paths, profile_id, &old).context("Tipo sin carpeta")?;
+    let tmp = dir.join(format!("{filename}.quark-new"));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::copy(&cached, &tmp)?;
+    if old_path.exists() {
+        std::fs::remove_file(&old_path).with_context(|| format!("No se pudo reemplazar {}", old_path.display()))?;
+    }
+    std::fs::rename(&tmp, dir.join(&new_name))?;
+
+    let it = &mut items[pos];
+    it.version_id = version["id"].as_str().unwrap_or(version_id).into();
+    it.version_number = version["version_number"].as_str().unwrap_or_default().into();
+    it.file = filename;
+    it.published = date_of(&version);
+    save(paths, profile_id, &items)?;
+
+    let deps = missing_deps(&version, &items);
+    let added = if deps.is_empty() {
+        Vec::new()
+    } else {
+        install_many(client, paths, profile_id, deps.into_iter().map(|d| (d, true)).collect()).await?
+    };
+    Ok(SetResult { added, warning })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Update {
+    pub project_id: String,
+    /// Versión instalada cuando se comprobó: si cambió (se actualizó o se eligió otra), el aviso
+    /// guardado ya no vale.
+    #[serde(default)]
+    pub from_version_id: String,
+    pub version_id: String,
+    pub version_number: String,
+    pub channel: String,
+    /// Se saltó una versión más nueva porque chocaba: "0.9.3 no anda con Iris 1.11.7".
+    pub skipped: Option<String>,
+    /// No hay ninguna más nueva que ande: no se ofrece actualizar.
+    pub blocked: Option<String>,
+}
+
+/// Cada cuánto se vuelve a comprobar solo al abrir Contenido (el botón fuerza la comprobación).
+pub const UPDATES_TTL_MS: u64 = 6 * 60 * 60 * 1000;
+
+/// Resultado guardado de la última comprobación (`instances/<id>/updates.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheck {
+    pub checked_at: u64,
+    pub updates: Vec<Update>,
+    /// Proyectos que había al comprobar: si apareció uno nuevo (instalado después), se vuelve a
+    /// comprobar aunque no haya pasado el tiempo.
+    #[serde(default)]
+    pub checked: Vec<String>,
+    /// Salió de lo guardado (no se consultó Modrinth ahora).
+    #[serde(default, skip_deserializing)]
+    pub cached: bool,
+}
+
+fn updates_file(paths: &Paths, profile: &str) -> PathBuf {
+    paths.instance_dir(profile).join("updates.json")
+}
+
+/// Saca los avisos de lo que ya no está o cambió de versión desde la comprobación.
+fn still_valid(paths: &Paths, profile: &str, updates: Vec<Update>) -> Vec<Update> {
+    let items = list(paths, profile);
+    updates
+        .into_iter()
+        .filter(|u| items.iter().any(|i| i.project_id == u.project_id && i.version_id == u.from_version_id))
+        .collect()
+}
+
+/// Actualizaciones con caché: si la última comprobación tiene menos de `UPDATES_TTL_MS` (y no se
+/// fuerza), devuelve lo guardado sin tocar la red; si no, comprueba y guarda.
+pub async fn updates(client: &reqwest::Client, paths: &Paths, profile_id: &str, force: bool) -> Result<UpdateCheck> {
+    let file = updates_file(paths, profile_id);
+    let items = list(paths, profile_id);
+    if !force {
+        let saved: Option<UpdateCheck> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        let fresh = |c: &UpdateCheck| {
+            profiles::now_ms().saturating_sub(c.checked_at) < UPDATES_TTL_MS && items.iter().all(|i| c.checked.contains(&i.project_id))
+        };
+        if let Some(c) = saved.filter(fresh) {
+            return Ok(UpdateCheck { updates: still_valid(paths, profile_id, c.updates), cached: true, ..c });
+        }
+    }
+    let (updates, complete) = check_updates(client, paths, profile_id).await?;
+    let c = UpdateCheck { checked_at: profiles::now_ms(), updates, checked: items.into_iter().map(|i| i.project_id).collect(), cached: false };
+    // Si algo no se pudo revisar, no se guarda: la próxima vez se vuelve a intentar.
+    if complete {
+        std::fs::write(&file, serde_json::to_vec_pretty(&c)?)?;
+    } else {
+        let _ = std::fs::remove_file(&file);
+    }
+    Ok(c)
+}
+
+/// La versión más nueva de todo lo instalado (un pedido por tipo, con el SHA-1 de cada archivo,
+/// igual que MC Manager). En los mods además se revisa que no rompa a los demás: si la más nueva
+/// choca, se busca la más nueva que no choque; si ninguna sirve, queda bloqueada.
+/// El `bool` dice si se pudo revisar todo (si algún jar no bajó, falta revisar y no se guarda).
+pub async fn check_updates(client: &reqwest::Client, paths: &Paths, profile_id: &str) -> Result<(Vec<Update>, bool)> {
+    let profile = profiles::get(paths, profile_id)?;
+    let items = list(paths, profile_id);
+    let mut out = Vec::new();
+    let mut complete = true;
+
+    for kind in ["mod", "resourcepack", "shader"] {
+        let Ok(loaders) = loaders_for(kind, &profile) else { continue };
+        let mut by_hash: HashMap<String, &Item> = HashMap::new();
+        for it in items.iter().filter(|i| i.kind == kind) {
+            if let Some(p) = item_path(paths, profile_id, it) {
+                if let Ok(bytes) = std::fs::read(&p) {
+                    by_hash.insert(download::sha1_hex(&bytes), it);
+                }
+            }
+        }
+        if by_hash.is_empty() {
+            continue;
+        }
+        let mut body = serde_json::json!({
+            "hashes": by_hash.keys().collect::<Vec<_>>(),
+            "algorithm": "sha1",
+            "loaders": loaders,
+            "game_versions": [profile.mc_version],
+        });
+        // Los shaders no dependen de la versión de Minecraft (los corre Iris) y muchos autores no
+        // marcan cada versión nueva: filtrar por versión escondía actualizaciones.
+        if kind == "shader" {
+            body.as_object_mut().unwrap().remove("game_versions");
+        }
+        let resp = client
+            .post(format!("{API}/version_files/update"))
+            .json(&body)
+            .send()
+            .await
+            .context("No hay conexión con Modrinth")?;
+        if !resp.status().is_success() {
+            bail!("Modrinth respondió {}", resp.status());
+        }
+        let found: Value = resp.json().await?;
+        for (hash, it) in by_hash {
+            let Some(latest) = found.get(&hash) else { continue };
+            if latest["id"].as_str().is_none_or(|id| id == it.version_id) {
+                continue;
+            }
+            let mk = |v: &Value, skipped: Option<String>, blocked: Option<String>| Update {
+                project_id: it.project_id.clone(),
+                from_version_id: it.version_id.clone(),
+                version_id: v["id"].as_str().unwrap_or_default().into(),
+                version_number: v["version_number"].as_str().unwrap_or_default().into(),
+                channel: v["version_type"].as_str().unwrap_or("release").into(),
+                skipped,
+                blocked,
+            };
+            if kind != "mod" {
+                out.push(mk(latest, None, None));
+                continue;
+            }
+            let installed = installed_metas(paths, profile_id, Some(&it.file));
+            // Si no se puede bajar para revisarla, no se ofrece (antes se ofrecía sin revisar).
+            let Ok((jar, _)) = fetch_cached(client, paths, latest).await else {
+                complete = false;
+                continue;
+            };
+            let Some(reason) = conflict_of(&jar, &installed) else {
+                out.push(mk(latest, None, None));
+                continue;
+            };
+            let skipped = format!("{} {reason}", latest["version_number"].as_str().unwrap_or("?"));
+
+            // Buscar una intermedia: más nueva que la instalada y que no choque.
+            let mut alt = None;
+            if let Ok(list) = candidates(client, &it.project_id, kind, &profile).await {
+                // Fecha de la instalada (del registro o de la lista de Modrinth); sin fecha no se adivina.
+                let current_date = it.published.clone().or_else(|| {
+                    list.iter().find(|v| v["id"].as_str() == Some(it.version_id.as_str())).and_then(date_of)
+                });
+                let current_date = current_date.unwrap_or_else(|| "9999".into());
+                let newer = list.iter().filter(|v| {
+                    v["id"] != latest["id"]
+                        && v["id"].as_str() != Some(it.version_id.as_str())
+                        && v["date_published"].as_str().unwrap_or("") > current_date.as_str()
+                });
+                for v in newer.take(MAX_TRIES / 2) {
+                    if let Ok((jar, _)) = fetch_cached(client, paths, v).await {
+                        if conflict_of(&jar, &installed).is_none() {
+                            alt = Some(v.clone());
+                            break;
+                        }
+                    }
+                }
+            }
+            match alt {
+                Some(v) => out.push(mk(&v, Some(skipped), None)),
+                None => out.push(mk(latest, None, Some(skipped))),
+            }
+        }
+    }
+    Ok((out, complete))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(pid: &str, vid: &str) -> Item {
+        Item {
+            project_id: pid.into(), version_id: vid.into(), title: pid.into(), version_number: "1".into(), kind: "mod".into(),
+            file: format!("{pid}.jar"), icon_url: None, enabled: true, dependency: false, author: None, published: None,
+        }
+    }
+    fn upd(pid: &str, from: &str) -> Update {
+        Update { project_id: pid.into(), from_version_id: from.into(), version_id: "nueva".into(), version_number: "2".into(), channel: "release".into(), skipped: None, blocked: None }
+    }
+
+    /// Sin red: si la caché vale, `updates` no toca Modrinth (el cliente apunta a ningún lado).
+    #[tokio::test]
+    async fn cache_filtra_lo_actualizado_y_se_invalida_con_algo_nuevo() {
+        let dir = std::env::temp_dir().join(format!("quark-test-{}", profiles::now_ms()));
+        let paths = Paths::new(dir.clone());
+        std::fs::create_dir_all(paths.instance_dir("p")).unwrap();
+        // "a" se actualizó desde la comprobación (v1 → v2); "b" sigue igual.
+        save(&paths, "p", &[item("a", "v2"), item("b", "v1")]).unwrap();
+        let saved = UpdateCheck { checked_at: profiles::now_ms(), updates: vec![upd("a", "v1"), upd("b", "v1")], checked: vec!["a".into(), "b".into()], cached: false };
+        std::fs::write(updates_file(&paths, "p"), serde_json::to_vec(&saved).unwrap()).unwrap();
+
+        let offline = reqwest::Client::builder().timeout(Duration::from_millis(1)).build().unwrap();
+        let c = updates(&offline, &paths, "p", false).await.unwrap();
+        assert!(c.cached);
+        assert_eq!(c.updates.iter().map(|u| u.project_id.as_str()).collect::<Vec<_>>(), ["b"]);
+
+        // Apareció "c" (instalado después): hay que volver a comprobar → sin red, falla.
+        save(&paths, "p", &[item("a", "v2"), item("b", "v1"), item("c", "v1")]).unwrap();
+        assert!(updates(&offline, &paths, "p", false).await.is_err());
+
+        // Vieja (más de 6 h): también vuelve a comprobar.
+        save(&paths, "p", &[item("b", "v1")]).unwrap();
+        let old = UpdateCheck { checked_at: profiles::now_ms() - UPDATES_TTL_MS - 1, ..saved };
+        std::fs::write(updates_file(&paths, "p"), serde_json::to_vec(&old).unwrap()).unwrap();
+        assert!(updates(&offline, &paths, "p", false).await.is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

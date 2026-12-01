@@ -1,0 +1,404 @@
+// Backend simulado SOLO para `npm run dev` en un navegador común (sin Tauri).
+// Sirve para ver y probar la interfaz; no entra en el build de la app.
+
+import type { Account, ContentItem, ContentUpdate, GameState, Hit, InstallEvent, Manifest, Profile } from "./api";
+
+const listeners = new Map<string, Set<(p: unknown) => void>>();
+function emit(name: string, payload: unknown) {
+  listeners.get(name)?.forEach((cb) => cb(payload));
+}
+
+const MOCK_ICONS = ["diamond", "apple", "ender_pearl", "tnt_side", "bookshelf", "golden_apple", "nether_star", "oak_log", "cake", "bow", "emerald", "glowstone", "elytra", "cookie", "redstone", "obsidian"];
+function pickHue(used: number[]): number {
+  if (!used.length) return Math.floor(Math.random() * 360);
+  const dist = (a: number, b: number) => { const d = (((a - b) % 360) + 360) % 360; return Math.min(d, 360 - d); };
+  const scored = Array.from({ length: 72 }, (_, i) => i * 5).map((h) => [h, Math.min(...used.map((u) => dist(h, u)))]);
+  const best = Math.max(...scored.map((s) => s[1]));
+  const good = scored.filter((s) => s[1] >= best - 4);
+  return good[Math.floor(Math.random() * good.length)][0];
+}
+const extra = (name: string, hue: number, mc: string, loader: string, h: number): Profile => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, mcVersion: mc, loader, loaderVersion: loader === "fabric" ? "0.17.3" : null, hue, icon: "mc:" + MOCK_ICONS[h % MOCK_ICONS.length], ramMb: 4096, createdAt: Date.now() - 1e8 * h, lastPlayed: Date.now() - 3.6e6 * h * 9, playedSecs: h * 3600, installed: true });
+let profiles: Profile[] = [
+  { id: "survival", name: "Survival", mcVersion: "1.21.10", loader: "fabric", loaderVersion: "0.17.3", hue: 142, icon: "mc:diamond_sword", ramMb: 4096, createdAt: Date.now() - 9e8, lastPlayed: Date.now() - 7.2e6, playedSecs: 38 * 3600, installed: true },
+  { id: "creativo", name: "Creativo", mcVersion: "1.20.1", loader: "vanilla", loaderVersion: null, hue: 205, icon: null, ramMb: 4096, createdAt: Date.now() - 5e8, lastPlayed: null, playedSecs: 0, installed: false },
+  extra("Skyblock", 48, "1.21.10", "fabric", 3),
+  extra("Server de los pibes", 275, "1.21.10", "fabric", 4),
+  extra("Hardcore", 0, "26.3", "vanilla", 5),
+  extra("Shaders", 190, "26.3", "fabric", 6),
+  extra("Parkour", 320, "1.20.1", "vanilla", 7),
+];
+const SAMPLE: Hit[] = [
+  { projectId: "AANobbMI", slug: "sodium", title: "Sodium", author: "jellysquid3", description: "El motor de renderizado más rápido para Minecraft.", iconUrl: null, downloads: 68_200_000, categories: ["optimization", "fabric"], kind: "mod" },
+  { projectId: "gvQqBUqZ", slug: "lithium", title: "Lithium", author: "jellysquid3", description: "Optimiza la física, la IA de los mobs y el tick del mundo.", iconUrl: null, downloads: 41_000_000, categories: ["optimization"], kind: "mod" },
+  { projectId: "mOgUt4GM", slug: "modmenu", title: "Mod Menu", author: "Prospector", description: "Agrega un menú para ver los mods instalados.", iconUrl: null, downloads: 30_100_000, categories: ["utility"], kind: "mod" },
+  { projectId: "YL57xq9U", slug: "iris", title: "Iris Shaders", author: "coderbot", description: "Shaders compatibles con OptiFine, sobre Sodium.", iconUrl: null, downloads: 25_000_000, categories: ["decoration"], kind: "mod" },
+  { projectId: "P7dR8mSH", slug: "fabric-api", title: "Fabric API", author: "modmuss50", description: "Librería base que usan casi todos los mods de Fabric.", iconUrl: null, downloads: 90_000_000, categories: ["library"], kind: "mod" },
+];
+const content = new Map<string, ContentItem[]>();
+const mockChecks = new Map<string, { checkedAt: number; updates: ContentUpdate[] }>();
+function mockUpdates(pid: string): ContentUpdate[] {
+  return (content.get(pid) ?? [])
+    .filter((i) => i.versionId !== "v3")
+    .map((i, n) => ({ projectId: i.projectId, versionId: n % 3 === 1 ? "v2b" : "v3", versionNumber: n % 3 === 1 ? "0.7.3-beta.1" : "0.7.3", channel: n % 3 === 1 ? "beta" : "release", skipped: n % 3 === 2 ? "0.7.4 no anda con Iris 1.11.7" : null, blocked: n % 3 === 1 ? "0.7.3-beta.1 no anda con Iris 1.11.7" : null }));
+}
+// Contenido de ejemplo del perfil "survival": mods, resource packs y shaders (para ver las pestañas).
+{
+  const it = (projectId: string, title: string, kind: string, versionId: string, author: string): ContentItem =>
+    ({ projectId, versionId, title, versionNumber: versionId === "v3" ? "3.0.0" : "1.0.0", kind, file: `${projectId}.jar`, iconUrl: null, enabled: true, dependency: false, author, published: "2026-11-20" }) as ContentItem;
+  content.set("survival", [
+    it("AANobbMI", "Sodium", "mod", "v1", "jellysquid3"),
+    it("gvQqBUqZ", "Lithium", "mod", "v3", "jellysquid3"),
+    it("P7dR8mSH", "Fabric API", "mod", "v1", "modmuss50"),
+    it("rp1", "Fresh Animations", "resourcepack", "v1", "FreshLX"),
+    it("rp2", "Stay True", "resourcepack", "v3", "haighyorkie"),
+    it("sh1", "Complementary Reimagined", "shader", "v1", "EminGT"),
+    it("sh2", "BSL Shaders", "shader", "v3", "capttatsu"),
+  ]);
+}
+
+// Modpacks de ejemplo (íconos y galería en SVG generado)
+const svgImg = (hue: number, w = 640, h = 360, label = "") =>
+  "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue} 60% 45%)"/><stop offset="1" stop-color="hsl(${(hue + 60) % 360} 55% 18%)"/></linearGradient></defs><rect width="${w}" height="${h}" fill="url(#g)"/><path d="M0 ${h * 0.7} L${w * 0.3} ${h * 0.5} L${w * 0.55} ${h * 0.65} L${w * 0.8} ${h * 0.45} L${w} ${h * 0.6} V${h} H0Z" fill="rgba(0,0,0,.35)"/><text x="50%" y="50%" fill="rgba(255,255,255,.8)" font-family="sans-serif" font-size="${h / 10}" text-anchor="middle">${label}</text></svg>`);
+const PACKS = [
+  ["fabulously-optimized", "Fabulously Optimized", "robotkoer", 8_100_000, ["fabric"], ["1.21.10", "1.21.8"], 210],
+  ["cobblemon-fabric", "Cobblemon Official", "Cobblemon", 3_400_000, ["fabric"], ["1.21.1"], 0],
+  ["better-mc-fabric", "Better MC", "SharkieFPS", 2_900_000, ["fabric"], ["1.21.1", "1.20.1"], 30],
+  ["simply-optimized", "Simply Optimized", "Jayson", 1_200_000, ["fabric", "quilt"], ["1.21.10"], 120],
+  ["prominence-2", "Prominence II", "Elocin", 700_000, ["forge"], ["1.20.1"], 280],
+  ["additive", "Additive", "Mr. Kayjay", 900_000, ["fabric"], ["1.21.1"], 160],
+  ["create-arcane", "Create: Arcane Engineering", "Tiny", 400_000, ["neoforge"], ["1.21.1"], 50],
+  ["skyblock-builders", "Skyblock Builders", "Patrick", 150_000, ["fabric"], ["1.20.1"], 330],
+] as const;
+const packHit = ([slug, title, author, downloads, loaders, mc, hue]: (typeof PACKS)[number]) => ({
+  projectId: slug, slug, title, author, description: `${title}: un modpack de ejemplo para probar la ficha.`,
+  iconUrl: svgImg(hue, 96, 96), downloads, loaders: [...loaders], mcVersions: [...mc], supported: loaders.includes("fabric" as never),
+});
+
+let account: Account | null = null;
+let loginAbort: (() => void) | null = null;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function fakeLogin(): Promise<Account> {
+  const step = (step: string, state: string) => emit("auth-step", { step, state });
+  let cancelled = false;
+  loginAbort = () => (cancelled = true);
+  step("browser", "active");
+  for (let i = 0; i < 25 && !cancelled; i++) await wait(100);
+  if (cancelled) throw "Inicio de sesión cancelado";
+  step("browser", "done");
+  for (const s of ["microsoft", "xbox"]) {
+    step(s, "active");
+    await wait(500);
+    step(s, "done");
+  }
+  step("minecraft", "active");
+  await wait(500);
+  step("minecraft", "waiting");
+  account = { gamertag: "Mauri PC", xuid: "2535400000000000", status: "pending_mojang", mcUuid: null, mcName: null, skinUrl: null, updatedAt: Date.now() };
+  return account;
+}
+const logs = new Map<string, string[]>();
+const running = new Map<string, number>();
+
+const manifest: Manifest = {
+  latest_release: "1.21.10",
+  latest_snapshot: "25w45a",
+  versions: [
+    { id: "25w45a", kind: "snapshot", release_time: "2026-11-20T10:00:00+00:00" },
+    { id: "1.21.10", kind: "release", release_time: "2026-10-07T10:00:00+00:00" },
+    { id: "1.21.9", kind: "release", release_time: "2026-09-30T10:00:00+00:00" },
+    { id: "1.21.8", kind: "release", release_time: "2026-07-17T10:00:00+00:00" },
+    { id: "1.21.1", kind: "release", release_time: "2024-08-08T10:00:00+00:00" },
+    { id: "1.20.1", kind: "release", release_time: "2023-06-12T10:00:00+00:00" },
+    { id: "1.16.5", kind: "release", release_time: "2021-01-14T10:00:00+00:00" },
+    { id: "1.12.2", kind: "release", release_time: "2017-09-18T10:00:00+00:00" },
+    { id: "1.8.9", kind: "release", release_time: "2015-12-09T10:00:00+00:00" },
+    { id: "b1.7.3", kind: "old_beta", release_time: "2011-07-08T00:00:00+00:00" },
+  ],
+};
+
+function log(id: string, line: string) {
+  const l = logs.get(id) ?? [];
+  l.push(line);
+  logs.set(id, l);
+  emit("game-log", { id, line });
+}
+
+function state(s: GameState) {
+  emit("game-state", s);
+}
+
+async function fakeInstall(id: string) {
+  state({ id, state: "installing" });
+  const total = 4200, bytes = 640e6;
+  for (let i = 0; i <= 40; i++) {
+    await new Promise((r) => setTimeout(r, 70));
+    const f = i / 40;
+    emit("install-progress", {
+      id,
+      stage: "download",
+      progress: { bytes_done: Math.round(bytes * f), bytes_total: bytes, files_done: Math.round(total * f), files_total: total },
+    } satisfies InstallEvent);
+  }
+  emit("install-progress", { id, stage: "done", progress: { bytes_done: 0, bytes_total: 0, files_done: 0, files_total: 0 } });
+  const p = profiles.find((x) => x.id === id);
+  if (p) p.installed = true;
+}
+
+export async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  await new Promise((r) => setTimeout(r, 60));
+  const id = args.id as string;
+  switch (cmd) {
+    case "app_info":
+      return { version: "0.1.0", dataDir: "C:\\Users\\demo\\AppData\\Roaming\\com.mauri.quark", devOffline: true } as T;
+    case "list_versions":
+      return manifest as T;
+    case "list_profiles":
+      return structuredClone(profiles) as T;
+    case "create_profile": {
+      const name = String(args.name).trim();
+      if (!name) throw "El perfil necesita un nombre";
+      const loader = String(args.loader ?? "vanilla");
+      const p: Profile = { id: name.toLowerCase().replace(/\W+/g, "-"), name, mcVersion: String(args.mcVersion), loader, loaderVersion: loader === "fabric" ? "0.17.3" : null, hue: pickHue(profiles.slice(0, 8).map((x) => x.hue)), icon: "mc:" + MOCK_ICONS[Math.floor(Math.random() * MOCK_ICONS.length)], ramMb: 4096, createdAt: Date.now(), lastPlayed: null, playedSecs: 0, installed: false };
+      profiles = [p, ...profiles];
+      return p as T;
+    }
+    case "update_profile": {
+      const p = profiles.find((x) => x.id === id)!;
+      if (args.name) p.name = String(args.name);
+      if (args.ramMb) p.ramMb = Number(args.ramMb);
+      if (args.hue !== undefined) p.hue = Number(args.hue);
+      if (args.javaPreset) p.javaPreset = args.javaPreset as Profile["javaPreset"];
+      if (args.javaSource) p.javaSource = args.javaSource as Profile["javaSource"];
+      if (args.javaMajor !== undefined) p.javaMajor = Number(args.javaMajor) || null;
+      if (args.javaPath !== undefined) {
+        if (!String(args.javaPath).toLowerCase().endsWith("java.exe")) throw `No hay un Java que funcione en «${args.javaPath}» (tiene que ser la ruta a java.exe)`;
+        p.javaPath = String(args.javaPath);
+      }
+      if (args.javaArgs !== undefined) {
+        const a = String(args.javaArgs).trim();
+        const bad = (a.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []).find((t) => !t.startsWith("-"));
+        if (bad) throw `«${bad}» no es un argumento de Java (tienen que empezar con -)`;
+        p.javaArgs = a;
+      }
+      return structuredClone(p) as T;
+    }
+    case "list_mc_icons":
+      return [...MOCK_ICONS] as T;
+    case "set_profile_icon": {
+      const p = profiles.find((x) => x.id === id)!;
+      const icon = args.icon as string | null;
+      p.icon = icon === "random" ? "mc:" + MOCK_ICONS[Math.floor(Math.random() * MOCK_ICONS.length)] : icon;
+      return structuredClone(p) as T;
+    }
+    case "upload_profile_icon": {
+      const p = profiles.find((x) => x.id === id)!;
+      const n = Number(p.icon?.startsWith("custom:") ? p.icon.slice(7) : 0) + 1;
+      p.icon = `custom:${n}`;
+      return structuredClone(p) as T;
+    }
+    case "delete_profile":
+      profiles = profiles.filter((x) => x.id !== id);
+      return undefined as T;
+    case "install_profile":
+      await fakeInstall(id);
+      state({ id, state: "stopped" });
+      return undefined as T;
+    case "launch_profile":
+      (async () => {
+        logs.set(id, []);
+        await fakeInstall(id);
+        state({ id, state: "launching" });
+        log(id, "[Quark] Java: runtimes\\java-runtime-delta\\bin\\java.exe");
+        await new Promise((r) => setTimeout(r, 600));
+        const started = Date.now();
+        running.set(id, started);
+        const p = profiles.find((x) => x.id === id);
+        if (p) p.lastPlayed = started;
+        state({ id, state: "running", startedMs: started });
+        log(id, "[12:00:01] [main/INFO]: Loading Minecraft with Quark");
+        log(id, "[12:00:02] [Render thread/INFO]: Setting user: Player");
+        log(id, "[12:00:03] [Render thread/WARN]: Missing sound for event: minecraft:item.goat_horn.play");
+      })();
+      return undefined as T;
+    case "stop_profile":
+      running.delete(id);
+      log(id, "[Quark] El juego se cerró (código 0)");
+      state({ id, state: "stopped", code: 0 });
+      return undefined as T;
+    case "get_logs":
+      return (logs.get(id) ?? []) as T;
+    case "running_profiles":
+      return [...running].map(([rid, s]) => ({ id: rid, state: "running", startedMs: s })) as T;
+    case "open_game_dir":
+      return undefined as T;
+    case "modrinth_search": {
+      const q = String(args.query ?? "").toLowerCase();
+      const hits = SAMPLE.filter((h) => !q || h.title.toLowerCase().includes(q));
+      return { hits, total: hits.length, offset: 0 } as T;
+    }
+    case "modrinth_install": {
+      await wait(800);
+      const pid = String(args.profileId);
+      const h = SAMPLE.find((x) => x.projectId === args.projectId)!;
+      const list = content.get(pid) ?? [];
+      const add = (x: Hit, dependency: boolean) =>
+        !list.some((i) => i.projectId === x.projectId) &&
+        list.push({ projectId: x.projectId, versionId: "v1", title: x.title, versionNumber: "1.0.0", kind: "mod", file: `${x.slug}.jar`, iconUrl: null, enabled: true, dependency, author: x.author, published: "2026-11-20" });
+      add(h, false);
+      if (h.slug === "modmenu") add(SAMPLE[4], true);
+      content.set(pid, list);
+      return [h.title] as T;
+    }
+    case "content_versions": {
+      const base = [
+        { id: "v3", versionNumber: "0.7.3", channel: "release", date: "2026-11-20", gameVersions: ["1.21.10"], compatible: true },
+        { id: "v2b", versionNumber: "0.7.3-beta.1", channel: "beta", date: "2026-11-02", gameVersions: ["1.21.10"], compatible: true },
+        { id: "v1", versionNumber: "1.0.0", channel: "release", date: "2026-10-01", gameVersions: ["1.21.10", "1.21.9"], compatible: true },
+      ];
+      if (!args.all) return base as T;
+      const old = Array.from({ length: 30 }, (_, i) => ({ id: `o${i}`, versionNumber: `0.${6 - Math.floor(i / 6)}.${i % 6}`, channel: i % 7 === 3 ? "beta" : "release", date: `2025-${String(12 - (i % 12)).padStart(2, "0")}-01`, gameVersions: [`1.21.${8 - Math.floor(i / 4)}`], compatible: false }));
+      return [...base, ...old] as T;
+    }
+    case "content_set_version": {
+      await wait(700);
+      const it = (content.get(String(args.profileId)) ?? []).find((i) => i.projectId === args.projectId);
+      if (it) {
+        it.versionId = String(args.versionId);
+        it.versionNumber = it.versionId === "v3" ? "0.7.3" : it.versionId === "v2b" ? "0.7.3-beta.1" : "1.0.0";
+      }
+      return { added: [], warning: it?.versionId === "v2b" ? "Sodium 0.7.3-beta.1 no anda con Iris 1.11.7" : null } as T;
+    }
+    case "content_enrich":
+      return (content.get(String(args.profileId)) ?? []) as T;
+    case "content_check_updates": {
+      const pid = String(args.profileId);
+      const saved = mockChecks.get(pid);
+      if (saved && !args.force && Date.now() - saved.checkedAt < 6 * 3600e3) {
+        // Lo ya actualizado deja de figurar (como en el backend).
+        const now = content.get(pid) ?? [];
+        const updates = saved.updates.filter((u) => now.some((i) => i.projectId === u.projectId && i.versionId !== u.versionId));
+        return { ...saved, updates, cached: true } as T;
+      }
+      await wait(600);
+      const c = { checkedAt: Date.now(), cached: false, updates: mockUpdates(pid) };
+      mockChecks.set(pid, c);
+      return c as T;
+    }
+    case "java_options": {
+      await wait(250);
+      const p = profiles.find((x) => x.id === args.profileId)!;
+      const required = p.mcVersion.startsWith("1.") && Number(p.mcVersion.split(".")[1]) < 17 ? 8 : p.mcVersion.startsWith("1.") ? 21 : 25;
+      return {
+        required,
+        sources: [
+          { source: "temurin", label: "Eclipse Temurin", majors: [8, 11, 17, 21, 25].map((m) => ({ major: m, downloaded: m === 21 ? "21.0.13.1" : null })) },
+          { source: "zulu", label: "Azul Zulu", majors: [8, 11, 17, 21, 25].map((m) => ({ major: m, downloaded: m === 8 ? "1.8.0_514" : null })) },
+          { source: "graalvm", label: "GraalVM Community", majors: [21, 25].map((m) => ({ major: m, downloaded: null })) },
+        ],
+        detected: [
+          { path: "C:\\Program Files\\Java\\jdk-27\\bin\\java.exe", version: "27", major: 27, vendor: "Oracle Corporation" },
+          { path: "C:\\Program Files\\Microsoft\\jdk-25.0.4.101-hotspot\\bin\\java.exe", version: "25.0.4.1", major: 25, vendor: "Microsoft" },
+          { path: "C:\\Program Files\\Eclipse Adoptium\\jdk-17.0.12.7-hotspot\\bin\\java.exe", version: "17.0.12", major: 17, vendor: "Eclipse Adoptium" },
+        ],
+      } as T;
+    }
+    case "open_modrinth":
+      return undefined as T;
+    case "content_list":
+      return (content.get(String(args.profileId)) ?? []) as T;
+    case "content_remove": {
+      const pid = String(args.profileId);
+      content.set(pid, (content.get(pid) ?? []).filter((i) => i.projectId !== args.projectId));
+      return undefined as T;
+    }
+    case "content_toggle": {
+      const it = (content.get(String(args.profileId)) ?? []).find((i) => i.projectId === args.projectId);
+      if (it) it.enabled = Boolean(args.enabled);
+      return undefined as T;
+    }
+    case "profile_stats": {
+      const pid = String(args.profileId);
+      const seed = pid.length;
+      const sessions = Array.from({ length: seed * 2 }, (_, i) => ({
+        start: Date.now() - ((i * 37 + seed * 11) % 13) * 86400000 - 3600000 * (i % 5),
+        secs: 600 + ((i * 7919 + seed * 104729) % 9000),
+      })).sort((a, b) => a.start - b.start);
+      return { worlds: seed % 4, mods: pid === "survival" ? 51 : seed * 3, resourcePacks: 2, shaderPacks: 1, screenshots: 8, diskBytes: seed * 3.1e8, sessions } as T;
+    }
+    case "modpack_search": {
+      const q = String(args.query ?? "").toLowerCase().trim();
+      const hits = PACKS.map(packHit).filter((h) => !q || h.title.toLowerCase().includes(q));
+      if (q === "error") throw "No hay conexión con Modrinth";
+      return { hits, total: hits.length, offset: 0 } as T;
+    }
+    case "modpack_detail": {
+      // Para probar errores: localStorage["quark-mock-offline"] = "1"
+      try { if (localStorage.getItem("quark-mock-offline")) throw "No hay conexión con Modrinth"; } catch (e) { if (typeof e === "string") throw e; }
+      const pk = PACKS.find((x) => x[0] === args.projectId)!;
+      const h = packHit(pk);
+      return {
+        projectId: h.projectId, slug: h.slug, title: h.title, author: h.author, updated: new Date(Date.now() - 3 * 86400000).toISOString(),
+        downloads: h.downloads, iconUrl: h.iconUrl, categories: ["optimization", "lightweight"],
+        bodyHtml: `<p><img src="${svgImg(pk[6], 900, 260, pk[1])}" alt=""></p><h2>Mejor rendimiento sin cambiar el juego</h2><p>Texto de ejemplo con <strong>negrita</strong>, una lista y un <a href="https://modrinth.com">link a Modrinth</a>.</p><ul><li>Sodium y Lithium</li><li>Iris para shaders</li><li>Menús más prolijos</li></ul><h3>Preguntas</h3><p>Funciona en servidores Vanilla.</p>`,
+        gallery: [0, 1, 2, 3, 4].map((i) => ({ url: svgImg(pk[6] + i * 40, 640, 360, `Captura ${i + 1}`), rawUrl: svgImg(pk[6] + i * 40, 1600, 900, `Captura ${i + 1}`), title: i === 0 ? "Atardecer" : null })),
+        versions: [
+          { id: `${pk[0]}-v3`, name: "7.2.0", number: "7.2.0", date: "2026-11-28", mcVersions: [pk[5][0]], loaders: [...pk[4]], stable: true },
+          { id: `${pk[0]}-v2`, name: "7.2.0-beta.1", number: "7.2.0-beta.1", date: "2026-11-20", mcVersions: [pk[5][0]], loaders: [...pk[4]], stable: false },
+          { id: `${pk[0]}-v1`, name: "7.1.4", number: "7.1.4", date: "2026-10-02", mcVersions: [pk[5][pk[5].length - 1]], loaders: [...pk[4]], stable: true },
+        ],
+      } as T;
+    }
+    case "modpack_file_summary":
+      return { token: "mock", summary: await invoke("modpack_summary", { versionId: "fabulously-optimized-v3" }) } as T;
+    case "modpack_summary": {
+      const vid = String(args.versionId ?? "fabulously-optimized-v3");
+      const pk = PACKS.find((x) => vid.startsWith(x[0])) ?? PACKS[0];
+      const n = 20 + (pk[1].length * 7) % 120;
+      const loader = pk[4][0] === "fabric" ? "fabric" : pk[4][0];
+      await new Promise((r) => setTimeout(r, 400));
+      return {
+        name: pk[1], minecraft: vid.endsWith("v1") ? pk[5][pk[5].length - 1] : pk[5][0], loader, loaderVersion: loader === "fabric" ? "0.17.3" : "47.3.0",
+        supported: loader === "fabric", mods: Array.from({ length: n }, (_, i) => `mod-de-ejemplo-${i + 1}.jar`), files: n + 3, downloadBytes: n * 1.6e6, ramMb: n > 150 ? 8192 : n > 50 ? 6144 : 4096,
+      } as T;
+    }
+    case "modpack_install": {
+      const src = args.source as { kind: string; projectId?: string; versionId?: string };
+      const pk = PACKS.find((x) => x[0] === src.projectId) ?? PACKS[0];
+      const used = profiles.slice(0, 8).map((x) => x.hue);
+      const p: Profile = { id: pk[0] + "-" + Math.floor(Math.random() * 1000), name: src.kind === "file" ? "Pack desde archivo" : pk[1], mcVersion: pk[5][0], loader: "fabric", loaderVersion: "0.17.3", hue: pickHue(used), icon: "mc:" + MOCK_ICONS[0], pack: { source: src.kind, projectId: src.projectId ?? null, versionId: src.versionId ?? null }, ramMb: 6144, createdAt: Date.now(), lastPlayed: null, playedSecs: 0, installed: false };
+      profiles = [p, ...profiles];
+      (async () => { await fakeInstall(p.id); state({ id: p.id, state: "stopped" }); })();
+      return structuredClone(p) as T;
+    }
+    case "open_url":
+      window.open(String(args.url), "_blank");
+      return undefined as T;
+    case "list_screenshots":
+      if (args.profileId !== "survival") return [] as T;
+      return Array.from({ length: 8 }, (_, i) => ({ name: `2026-11-${String(28 - i).padStart(2, "0")}_21.1${i}.04.png`, taken: Date.now() - i * 86400000 })) as T;
+    case "open_screenshots_dir":
+      return undefined as T;
+    case "account_get":
+      return account as T;
+    case "account_login":
+      return (await fakeLogin()) as T;
+    case "account_cancel":
+      loginAbort?.();
+      return undefined as T;
+    case "account_refresh":
+      if (!account) throw "Iniciá sesión con tu cuenta de Microsoft";
+      account = { ...account, updatedAt: Date.now() };
+      return account as T;
+    case "account_logout":
+      account = null;
+      return undefined as T;
+  }
+  throw `devmock: comando desconocido ${cmd}`;
+}
+
+export async function listen<T>(name: string, cb: (p: T) => void) {
+  const set = listeners.get(name) ?? new Set();
+  set.add(cb as (p: unknown) => void);
+  listeners.set(name, set);
+  return () => set.delete(cb as (p: unknown) => void);
+}
