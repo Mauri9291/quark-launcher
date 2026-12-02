@@ -335,6 +335,16 @@ export const api = {
     (await b).listen<T>(name, cb),
 };
 
+/** Iris (Modrinth): sin él, los shaders quedan instalados pero el juego no los usa. */
+export const IRIS_ID = "YL57xq9U";
+
+/** "ok" si Iris está activo, "off" si está instalado pero desactivado, "missing" si no está.
+ *  Solo ve lo instalado desde Quark (un jar copiado a mano en `mods/` no figura). */
+export function irisState(items: Pick<ContentItem, "projectId" | "enabled">[]): "ok" | "off" | "missing" {
+  const it = items.find((i) => i.projectId === IRIS_ID);
+  return !it ? "missing" : it.enabled ? "ok" : "off";
+}
+
 export async function windowControl(action: "minimize" | "maximize" | "close") {
   if (!inTauri) return;
   const { getCurrentWindow } = await import("@tauri-apps/api/window");

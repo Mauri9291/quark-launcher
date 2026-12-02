@@ -1,7 +1,7 @@
 <script lang="ts">
   // Contenido de un perfil: activar, quitar, elegir versión y buscar/aplicar actualizaciones.
   import Icon from "./Icon.svelte";
-  import { api, modIconUrl, type ContentItem, type ContentKind, type ContentUpdate, type Profile, type VersionOpt } from "$lib/api";
+  import { api, IRIS_ID, irisState, modIconUrl, type ContentItem, type ContentKind, type ContentUpdate, type Profile, type VersionOpt } from "$lib/api";
   import { store } from "$lib/store.svelte";
 
   // `kind` = pestaña abierta (Mods · Resource packs · Shaders); ProfileView la usa para que
@@ -19,7 +19,7 @@
   const EMPTY: Record<ContentKind, string> = {
     mod: "Todavía no tiene mods. Buscalos en Explorar: las dependencias se instalan solas.",
     resourcepack: "Todavía no tiene resource packs.",
-    shader: "Todavía no tiene shaders. Para usarlos hace falta el mod Iris.",
+    shader: "Todavía no tiene shaders.",
   };
   const count = (k: ContentKind) => items.filter((i) => i.kind === k).length;
   const pendingOf = (k: ContentKind) => (updates ? items.filter((i) => i.kind === k && updates![i.projectId] && !updates![i.projectId].blocked).length : 0);
@@ -62,6 +62,29 @@
   const pending = $derived(updates ? ofKind.filter((i) => updates![i.projectId] && !updates![i.projectId].blocked) : []);
   const blockedCount = $derived(updates ? ofKind.filter((i) => updates![i.projectId]?.blocked).length : 0);
   const stable = $derived(pending.filter((i) => updates![i.projectId].channel === "release"));
+
+  // Shaders sin Iris: quedan instalados pero el juego no los usa.
+  const iris = $derived(irisState(items));
+  let irisBusy = $state(false);
+  async function fixIris() {
+    irisBusy = true;
+    note = null;
+    try {
+      if (iris === "off") {
+        await api.contentToggle(p.id, IRIS_ID, true);
+        note = "Iris activado.";
+      } else {
+        const done = await api.modrinthInstall(p.id, IRIS_ID);
+        const extra = done.filter((t) => !t.startsWith("Iris"));
+        note = extra.length ? `Iris instalado, con ${extra.join(", ")}.` : "Iris instalado.";
+      }
+      await load();
+    } catch (e) {
+      store.banner = { kind: "warn", text: String(e) };
+    } finally {
+      irisBusy = false;
+    }
+  }
 
   async function load(first = false) {
     items = await api.contentList(p.id);
@@ -243,7 +266,19 @@
   {/if}
 </div>
 
+{#if kind === "shader" && p.loader !== "vanilla" && iris !== "ok"}
+  <div class="iris">
+    <Icon name="warn" size={14} />
+    <span>{iris === "off" ? "Iris está desactivado: los shaders no se van a ver." : "Los shaders necesitan el mod Iris, y este perfil no lo tiene."}</span>
+    <span class="spacer"></span>
+    <button class="btn-txt" disabled={irisBusy} onclick={fixIris}>
+      {#if iris === "off"}{irisBusy ? "Activando…" : "Activar Iris"}{:else}<Icon name="download" size={13} stroke={2} />{irisBusy ? "Instalando…" : "Instalar Iris"}{/if}
+    </button>
+  </div>
+{/if}
+
 {#if ofKind.length === 0}
+  {#if note}<p class="note">{note}</p>{/if}
   <p class="sub">
     {p.loader === "vanilla" ? "Este perfil es Vanilla: se le pueden agregar resource packs. Para mods y shaders, creá un perfil con Fabric." : EMPTY[kind]}
   </p>
@@ -354,6 +389,8 @@
   .spacer { flex: 1; }
   .upd-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 12px; border-radius: 12px; background: rgba(var(--accent-rgb), .08); border: 1px solid rgba(var(--accent-rgb), .25); font-size: 12px; }
   .upd-row.quiet { background: rgba(255,255,255,.03); border-color: var(--line); color: var(--muted); }
+  .iris { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; margin-bottom: 12px; border-radius: 12px; background: color-mix(in srgb, var(--signal-warn) 7%, transparent); border: 1px solid color-mix(in srgb, var(--signal-warn) 30%, transparent); font-size: 12px; color: var(--signal-warn); }
+  .iris span:not(.spacer) { color: var(--text); }
   .note { font-size: 12px; color: var(--accent-text); margin: -4px 0 10px; }
 
   .head, .mod { display: grid; grid-template-columns: 34px minmax(130px, 1fr) minmax(70px, 120px) 180px 86px 36px 30px; align-items: center; gap: 12px; }

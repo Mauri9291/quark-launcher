@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import ProfileIcon from "./ProfileIcon.svelte";
-  import { api, type ContentKind, type Hit, type Profile } from "$lib/api";
+  import { api, IRIS_ID, irisState, type ContentKind, type Hit, type Profile } from "$lib/api";
   import { compact, loaderLabel, store, tintFor } from "$lib/store.svelte";
 
   let { initialProfile, initialKind }: { initialProfile?: string; initialKind?: ContentKind } = $props();
@@ -24,6 +24,8 @@
   let installed = $state<Set<string>>(new Set());
   let installing = $state<Record<string, boolean>>({});
   let note = $state<string | null>(null);
+  let iris = $state<"ok" | "off" | "missing">("ok");
+  let irisBusy = $state(false);
 
   const target = $derived<Profile | null>(store.profiles.find((p) => p.id === targetId) ?? null);
   const needsLoader = $derived(!!target && target.loader === "vanilla" && kind !== "resourcepack");
@@ -38,6 +40,29 @@
   async function loadInstalled(id: string) {
     const list = await api.contentList(id);
     installed = new Set(list.map((i) => i.projectId));
+    iris = irisState(list);
+  }
+
+  // Instala Iris (o lo activa si estaba desactivado) en el perfil elegido.
+  async function fixIris() {
+    if (!target) return;
+    irisBusy = true;
+    note = null;
+    try {
+      if (iris === "off") {
+        await api.contentToggle(target.id, IRIS_ID, true);
+        note = `Iris activado en ${target.name}.`;
+      } else {
+        const done = await api.modrinthInstall(target.id, IRIS_ID);
+        const extra = done.filter((t) => !t.startsWith("Iris"));
+        note = extra.length ? `Iris instalado en ${target.name}, con ${extra.join(", ")}.` : `Iris instalado en ${target.name}.`;
+      }
+      await loadInstalled(target.id);
+    } catch (e) {
+      store.banner = { kind: "warn", text: String(e) };
+    } finally {
+      irisBusy = false;
+    }
   }
 
   // Búsqueda: espera 350 ms, descarta respuestas viejas y mantiene los resultados anteriores mientras tanto.
@@ -143,6 +168,16 @@
 
   <div class="results">
     {#if note}<div class="note"><span class="h-led"></span>{note}</div>{/if}
+    {#if target && !needsLoader && kind === "shader" && iris !== "ok"}
+      <div class="iris">
+        <Icon name="warn" size={14} />
+        <span>{iris === "off" ? `Iris está desactivado en ${target.name}: los shaders no se van a ver.` : `Los shaders necesitan el mod Iris, y ${target.name} no lo tiene.`}</span>
+        <span class="spacer"></span>
+        <button class="btn-txt" disabled={irisBusy} onclick={fixIris}>
+          {#if iris === "off"}{irisBusy ? "Activando…" : "Activar Iris"}{:else}<Icon name="download" size={13} stroke={2} />{irisBusy ? "Instalando…" : "Instalar Iris"}{/if}
+        </button>
+      </div>
+    {/if}
     {#if !target}
       <p class="sub">Creá un perfil primero para instalarle contenido.</p>
     {:else if needsLoader}
@@ -210,6 +245,9 @@
   .res-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
   .tags { display: flex; gap: 5px; flex-wrap: wrap; }
   .tag { font-size: 10.5px; color: var(--muted); padding: 1px 7px; border-radius: var(--r-pill); background: rgba(255,255,255,.04); text-transform: capitalize; }
+  .iris { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; margin-bottom: 6px; border-radius: 12px; background: color-mix(in srgb, var(--signal-warn) 7%, transparent); border: 1px solid color-mix(in srgb, var(--signal-warn) 30%, transparent); font-size: 12px; color: var(--signal-warn); }
+  .iris span:not(.spacer) { color: var(--text); }
+  .spacer { flex: 1; }
   .note { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 6px; border-radius: 12px; background: rgba(var(--accent-rgb),.08); border: 1px solid rgba(var(--accent-rgb),.25); font-size: 12px; }
   .empty { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; max-width: 520px; }
   .empty .sub { line-height: 1.5; }
