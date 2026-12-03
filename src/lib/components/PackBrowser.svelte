@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   // Ventana de modpacks: populares de Modrinth (o búsqueda), importar .mrpack y la ficha.
   import Icon from "./Icon.svelte";
   import PackDetail from "./PackDetail.svelte";
@@ -85,24 +86,24 @@
 {:else}
   <div class="m-head">
     <div class="head-l">
-      <button class="h-ghost-icon" aria-label="Volver" title="Volver" onclick={onback}><Icon name="back" size={15} /></button>
-      <div><span class="h-tag">NUEVO PERFIL</span><h2 id="np-title">Modpack</h2></div>
+      <button class="h-ghost-icon" aria-label={t("Volver", "Back")} title={t("Volver", "Back")} onclick={onback}><Icon name="back" size={15} /></button>
+      <div><span class="h-tag">{t("NUEVO PERFIL", "NEW PROFILE")}</span><h2 id="np-title">Modpack</h2></div>
     </div>
-    <button class="h-ghost-icon" aria-label="Cerrar" onclick={onclose}><Icon name="close" size={14} /></button>
+    <button class="h-ghost-icon" aria-label={t("Cerrar", "Close")} onclick={onclose}><Icon name="close" size={14} /></button>
   </div>
 
   <div class="bar">
-    <label class="h-search"><Icon name="search" size={14} /><input placeholder="Buscar modpacks en Modrinth" bind:value={query} oninput={onInput} /></label>
+    <label class="h-search"><Icon name="search" size={14} /><input placeholder={t("Buscar modpacks en Modrinth", "Search modpacks on Modrinth")} bind:value={query} oninput={onInput} /></label>
     <div class="h-segment src">
       <button class="h-segment-btn active">Modrinth</button>
-      <button class="h-segment-btn" disabled title="Llega cuando CurseForge apruebe la key">CurseForge · pronto</button>
-      <button class="h-segment-btn" disabled={fileBusy} onclick={() => fileInput?.click()}>{fileBusy ? "Leyendo…" : "Desde archivo"}</button>
+      <button class="h-segment-btn" disabled title={t("Llega cuando CurseForge apruebe la key", "Comes when CurseForge approves the key")}>CurseForge · {t("pronto", "soon")}</button>
+      <button class="h-segment-btn" disabled={fileBusy} onclick={() => fileInput?.click()}>{fileBusy ? t("Leyendo…", "Reading…") : t("Desde archivo", "From file")}</button>
     </div>
     <input bind:this={fileInput} type="file" accept=".mrpack" hidden onchange={pickFile} />
   </div>
 
   <div class="list-head">
-    <span class="lbl">{query.trim() ? "Resultados" : "Populares"}</span>
+    <span class="lbl">{query.trim() ? t("Resultados", "Results") : t("Populares", "Popular")}</span>
     {#if total}<span class="h-readout dim">{compact(total)}</span>{/if}
   </div>
 
@@ -110,10 +111,10 @@
     {#if error}
       <div class="state">
         <p class="err">{error}</p>
-        <button class="btn-txt" onclick={() => load(true)}><Icon name="refresh" size={13} />Reintentar</button>
+        <button class="btn-txt" onclick={() => load(true)}><Icon name="refresh" size={13} />{t("Reintentar", "Retry")}</button>
       </div>
     {:else if !loading && hits.length === 0}
-      <div class="state"><p class="sub">No hay modpacks que coincidan con “{query}”.</p></div>
+      <div class="state"><p class="sub">{t(`No hay modpacks que coincidan con “${query}”.`, `No modpacks match “${query}”.`)}</p></div>
     {/if}
     {#each hits as h (h.projectId)}
       <button class="row" class:off={!h.supported} onclick={() => (open = h.projectId)}>
@@ -124,19 +125,19 @@
           <span class="chips">
             {#each h.loaders as l (l)}<span class="src">{loaderName(l)}</span>{/each}
             {#each h.mcVersions as v (v)}<span class="src">{v}</span>{/each}
-            {#if !h.supported}<span class="src warn">Necesita {needs(h)} · pronto</span>{/if}
+            {#if !h.supported}<span class="src warn">{t(`Necesita ${needs(h)} · pronto`, `Needs ${needs(h)} · soon`)}</span>{/if}
           </span>
         </span>
         <span class="side">
           <span class="by">{h.author}</span>
-          <span class="h-readout"><span class="hot">{compact(h.downloads)}</span><span class="dim">DESCARGAS</span></span>
+          <span class="h-readout"><span class="hot">{compact(h.downloads)}</span><span class="dim">{t("DESCARGAS", "DOWNLOADS")}</span></span>
         </span>
       </button>
     {/each}
     {#if loading}
-      <p class="sub state">Cargando…</p>
+      <p class="sub state">{t("Cargando…", "Loading…")}</p>
     {:else if !error && hits.length < total}
-      <button class="h-more" onclick={() => load(false)}>Ver más</button>
+      <button class="h-more" onclick={() => load(false)}>{t("Ver más", "Show more")}</button>
     {/if}
   </div>
 {/if}

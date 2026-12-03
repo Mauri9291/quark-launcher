@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import ProfileIcon from "./ProfileIcon.svelte";
   import { api, IRIS_ID, irisState, type ContentKind, type Hit, type Profile } from "$lib/api";
@@ -51,11 +52,11 @@
     try {
       if (iris === "off") {
         await api.contentToggle(target.id, IRIS_ID, true);
-        note = `Iris activado en ${target.name}.`;
+        note = t(`Iris activado en ${target.name}.`, `Iris enabled in ${target.name}.`);
       } else {
         const done = await api.modrinthInstall(target.id, IRIS_ID);
         const extra = done.filter((t) => !t.startsWith("Iris"));
-        note = extra.length ? `Iris instalado en ${target.name}, con ${extra.join(", ")}.` : `Iris instalado en ${target.name}.`;
+        note = extra.length ? t(`Iris instalado en ${target.name}, con ${extra.join(", ")}.`, `Iris installed in ${target.name}, with ${extra.join(", ")}.`) : t(`Iris instalado en ${target.name}.`, `Iris installed in ${target.name}.`);
       }
       await loadInstalled(target.id);
     } catch (e) {
@@ -115,7 +116,7 @@
     try {
       const done = await api.modrinthInstall(target.id, h.projectId);
       const extra = done.filter((t) => t !== h.title);
-      note = extra.length ? `${h.title} instalado en ${target.name}, con ${extra.join(", ")}.` : `${h.title} instalado en ${target.name}.`;
+      note = extra.length ? t(`${h.title} instalado en ${target.name}, con ${extra.join(", ")}.`, `${h.title} installed in ${target.name}, with ${extra.join(", ")}.`) : t(`${h.title} instalado en ${target.name}.`, `${h.title} installed in ${target.name}.`);
       await loadInstalled(target.id);
     } catch (e) {
       store.banner = { kind: "warn", text: String(e) };
@@ -134,13 +135,13 @@
 <section class="view">
   <div class="ex-top">
     <div class="ex-row">
-      <label class="h-search"><Icon name="search" size={14} /><input placeholder="Buscar en Modrinth" bind:value={query} /></label>
+      <label class="h-search"><Icon name="search" size={14} /><input placeholder={t("Buscar en Modrinth", "Search Modrinth")} bind:value={query} /></label>
       <div class="h-select target">
         <button class="h-select-btn" class:open={menuOpen} onclick={() => (menuOpen = !menuOpen)} aria-haspopup="listbox" aria-expanded={menuOpen}>
           {#if target}
             <span class="tgt"><ProfileIcon p={target} size={20} />{target.name}<span class="muted small">· {target.mcVersion} {loaderLabel(target)}</span></span>
           {:else}
-            <span class="muted">Elegí un perfil</span>
+            <span class="muted">{t("Elegí un perfil", "Pick a profile")}</span>
           {/if}
           <span class="h-select-chev"><Icon name="chev" size={14} /></span>
         </button>
@@ -162,7 +163,7 @@
         <button class="h-tab" class:active={kind === k.key} onclick={() => (kind = k.key)}>{k.label}</button>
       {/each}
       <div class="spacer"></div>
-      <span class="h-readout dim">MODRINTH{#if total} · {compact(total)} RESULTADOS{/if}{#if loading} · BUSCANDO…{/if}</span>
+      <span class="h-readout dim">MODRINTH{#if total} · {compact(total)} {t("RESULTADOS", "RESULTS")}{/if}{#if loading} · {t("BUSCANDO…", "SEARCHING…")}{/if}</span>
     </div>
   </div>
 
@@ -171,24 +172,24 @@
     {#if target && !needsLoader && kind === "shader" && iris !== "ok"}
       <div class="iris">
         <Icon name="warn" size={14} />
-        <span>{iris === "off" ? `Iris está desactivado en ${target.name}: los shaders no se van a ver.` : `Los shaders necesitan el mod Iris, y ${target.name} no lo tiene.`}</span>
+        <span>{iris === "off" ? t(`Iris está desactivado en ${target.name}: los shaders no se van a ver.`, `Iris is disabled in ${target.name}: shaders won’t show.`) : t(`Los shaders necesitan el mod Iris, y ${target.name} no lo tiene.`, `Shaders need the Iris mod, and ${target.name} doesn’t have it.`)}</span>
         <span class="spacer"></span>
         <button class="btn-txt" disabled={irisBusy} onclick={fixIris}>
-          {#if iris === "off"}{irisBusy ? "Activando…" : "Activar Iris"}{:else}<Icon name="download" size={13} stroke={2} />{irisBusy ? "Instalando…" : "Instalar Iris"}{/if}
+          {#if iris === "off"}{irisBusy ? t("Activando…", "Enabling…") : t("Activar Iris", "Enable Iris")}{:else}<Icon name="download" size={13} stroke={2} />{irisBusy ? t("Instalando…", "Installing…") : t("Instalar Iris", "Install Iris")}{/if}
         </button>
       </div>
     {/if}
     {#if !target}
-      <p class="sub">Creá un perfil primero para instalarle contenido.</p>
+      <p class="sub">{t("Creá un perfil primero para instalarle contenido.", "Create a profile first to install content into it.")}</p>
     {:else if needsLoader}
       <div class="empty">
-        <p class="sub">{target.name} es Vanilla: {kind === "mod" ? "los mods" : "los shaders"} necesitan un perfil con Fabric o NeoForge. Elegí otro perfil arriba o creá uno nuevo.</p>
-        <button class="btn-txt" onclick={() => (store.newProfileOpen = true)}><Icon name="plus" size={13} stroke={2} />Nuevo perfil</button>
+        <p class="sub">{t(`${target.name} es Vanilla: ${kind === "mod" ? "los mods" : "los shaders"} necesitan un perfil con Fabric o NeoForge. Elegí otro perfil arriba o creá uno nuevo.`, `${target.name} is Vanilla: ${kind === "mod" ? "mods" : "shaders"} need a profile with Fabric or NeoForge. Pick another profile above or create a new one.`)}</p>
+        <button class="btn-txt" onclick={() => (store.newProfileOpen = true)}><Icon name="plus" size={13} stroke={2} />{t("Nuevo perfil", "New profile")}</button>
       </div>
     {:else if error}
       <p class="err">{error}</p>
     {:else if hits.length === 0 && !loading}
-      <p class="sub">Sin resultados{query ? ` para “${query}”` : ""}.</p>
+      <p class="sub">{t(`Sin resultados${query ? ` para “${query}”` : ""}.`, `No results${query ? ` for “${query}”` : ""}.`)}</p>
     {:else}
       {#each hits as h (h.projectId)}
         <div class="res">
@@ -205,17 +206,17 @@
           <div class="res-side">
             <span class="h-readout">{compact(h.downloads)} DESCARGAS</span>
             {#if installed.has(h.projectId)}
-              <span class="h-chip">Instalado</span>
+              <span class="h-chip">{t("Instalado", "Installed")}</span>
             {:else}
               <button class="btn-txt" disabled={installing[h.projectId]} onclick={() => install(h)}>
-                <Icon name="download" size={13} stroke={2} />{installing[h.projectId] ? "Instalando…" : "Instalar"}
+                <Icon name="download" size={13} stroke={2} />{installing[h.projectId] ? t("Instalando…", "Installing…") : t("Instalar", "Install")}
               </button>
             {/if}
           </div>
         </div>
       {/each}
       {#if hits.length < total}
-        <button class="h-more" disabled={loading} onclick={more}>Ver más ({compact(total - hits.length)})</button>
+        <button class="h-more" disabled={loading} onclick={more}>{t("Ver más", "Show more")} ({compact(total - hits.length)})</button>
       {/if}
     {/if}
   </div>
