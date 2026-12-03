@@ -99,7 +99,7 @@
 </div>
 
 <style>
-  .body { display: grid; grid-template-columns: 62px 1fr; min-height: 0; }
+  .body { display: grid; grid-template-columns: 62px 1fr; grid-template-rows: minmax(0, 1fr); min-height: 0; }
   .center { display: grid; place-items: center; }
   .h-banner { left: 50%; right: auto; transform: translateX(-50%); width: min(620px, calc(100% - 40px)); }
   .h-banner.warn .bico { color: #fde68a; }

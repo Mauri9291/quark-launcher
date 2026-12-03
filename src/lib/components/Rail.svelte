@@ -5,8 +5,9 @@
   import ProfileIcon from "./ProfileIcon.svelte";
   import { store } from "$lib/store.svelte";
 
-  // Accesos rápidos: los 5 perfiles jugados más recientemente (regla 14).
-  const quick = $derived(store.profiles.slice(0, 5));
+  // Todos los perfiles, el último jugado primero (los nunca jugados, por creación). Si no entran,
+  // la lista se desplaza; Ajustes queda fijo abajo.
+  const quick = $derived(store.profiles);
   const at = $derived(store.view.name === "profile" ? store.view.id : null);
 </script>
 
@@ -36,6 +37,7 @@
     <Icon name="compass" size={19} />
   </button>
   <div class="rail-sep"></div>
+  <div class="rail-list">
   {#each quick as p (p.id)}
     <button
       class="rail-inst"
@@ -48,7 +50,7 @@
   <button class="h-ghost-icon" title={t("Nuevo perfil", "New profile")} aria-label={t("Nuevo perfil", "New profile")} onclick={() => (store.newProfileOpen = true)}>
     <Icon name="plus" size={18} />
   </button>
-  <div class="grow"></div>
+  </div>
   <button class="h-ghost-icon" class:active={store.view.name === "settings"} title={t("Ajustes", "Settings")} aria-label={t("Ajustes", "Settings")} onclick={() => (store.view = { name: "settings" })}>
     <Icon name="gear" size={19} />
   </button>
@@ -94,5 +96,13 @@
     50% { transform: scale(1.18); box-shadow: 0 0 12px 2px rgba(var(--accent-rgb), .9); filter: brightness(1.15); }
   }
   @media (prefers-reduced-motion: reduce) { .rail-inst.live::after { animation: none; } }
-  .grow { flex: 1; }
+  /* Lista desplazable sin barra visible; el padding deja lugar al anillo del elegido y al LED. */
+  .rail-list {
+    flex: 1; min-height: 0; width: 100%;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    overflow-y: auto; scrollbar-width: none; padding: 5px 0 8px;
+    mask-image: linear-gradient(to bottom, transparent 0, #000 6px, #000 calc(100% - 14px), transparent 100%);
+  }
+  .rail-list::-webkit-scrollbar { display: none; }
+  .rail-list > * { flex-shrink: 0; }
 </style>
