@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   // Nuevo perfil en dos caminos: perfil vacío (formulario rápido) o modpack (ventana grande).
   import Icon from "./Icon.svelte";
   import NewEmpty from "./NewEmpty.svelte";
@@ -20,19 +21,19 @@
   <div class="h-modal np" class:wide={step === "pack"} role="dialog" aria-modal="true" aria-labelledby="np-title">
     {#if step === "choose"}
       <div class="m-head">
-        <div><span class="h-tag">NUEVO PERFIL</span><h2 id="np-title">¿Cómo arrancás?</h2></div>
-        <button class="h-ghost-icon" aria-label="Cerrar" onclick={close}><Icon name="close" size={14} /></button>
+        <div><span class="h-tag">{t("NUEVO PERFIL", "NEW PROFILE")}</span><h2 id="np-title">{t("¿Cómo arrancás?", "How do you want to start?")}</h2></div>
+        <button class="h-ghost-icon" aria-label={t("Cerrar", "Close")} onclick={close}><Icon name="close" size={14} /></button>
       </div>
       <div class="paths">
         <button class="path" onclick={() => (step = "empty")}>
           <span class="p-ico empty"><Icon name="cube" size={22} /></span>
-          <span class="p-title">Perfil vacío</span>
-          <span class="sub">Vanilla, Fabric o NeoForge. Los mods los agregás vos desde Explorar.</span>
+          <span class="p-title">{t("Perfil vacío", "Empty profile")}</span>
+          <span class="sub">{t("Vanilla, Fabric o NeoForge. Los mods los agregás vos desde Explorar.", "Vanilla, Fabric or NeoForge. You add mods yourself from Explore.")}</span>
         </button>
         <button class="path" onclick={() => (step = "pack")}>
           <span class="p-ico pack"><Icon name="grid" size={22} /></span>
           <span class="p-title">Modpack</span>
-          <span class="sub">Un pack armado de Modrinth, con sus mods y su configuración. CurseForge, pronto.</span>
+          <span class="sub">{t("Un pack armado de Modrinth, con sus mods y su configuración. CurseForge, pronto.", "A ready-made pack from Modrinth, with its mods and settings. CurseForge, soon.")}</span>
         </button>
       </div>
     {:else if step === "empty"}

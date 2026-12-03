@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   import { onMount } from "svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import Rail from "$lib/components/Rail.svelte";
@@ -56,7 +57,7 @@
   <div class="body">
     <Rail />
     {#if fatal}
-      <div class="center"><p class="sub">No se pudo iniciar: {fatal}</p></div>
+      <div class="center"><p class="sub">{t("No se pudo iniciar", "Could not start")}: {fatal}</p></div>
     {:else if !ready}
       <div class="center"></div>
     {:else if store.view.name === "explore"}
@@ -76,7 +77,7 @@
     <div class="h-banner {store.banner.kind}" role="alert">
       <span class="bico"><Icon name="warn" size={16} /></span>
       <div class="h-banner-copy">
-        <strong>{store.banner.kind === "danger" ? "Algo salió mal" : "Atención"}</strong>
+        <strong>{store.banner.kind === "danger" ? t("Algo salió mal", "Something went wrong") : t("Atención", "Heads up")}</strong>
         <span class="selectable">{store.banner.text}</span>
       </div>
       <div class="h-banner-actions">
@@ -88,7 +89,7 @@
             await run?.();
           }}>{store.banner.action.label}</button>
         {/if}
-        <button class="h-banner-btn" onclick={() => (store.banner = null)}>{store.banner.action ? "Dejarla así" : "Entendido"}</button>
+        <button class="h-banner-btn" onclick={() => (store.banner = null)}>{store.banner.action ? t("Dejarla así", "Keep it") : t("Entendido", "Got it")}</button>
       </div>
     </div>
   {/if}

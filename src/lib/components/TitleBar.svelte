@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   import AccountMenu from "./AccountMenu.svelte";
   import Icon from "./Icon.svelte";
   import { windowControl } from "$lib/api";
@@ -11,20 +12,20 @@
 <header class="h-titlebar" data-tauri-drag-region>
   <div class="brand" data-tauri-drag-region><span class="h-led" class:off={!playing}></span>QUARK</div>
   <span class="tb-read" data-tauri-drag-region>
-    {n} {n === 1 ? "PERFIL" : "PERFILES"}{#if playing} · <b>1 JUGANDO</b>{/if}
+    {n} {n === 1 ? t("PERFIL", "PROFILE") : t("PERFILES", "PROFILES")}{#if playing} · <b>{t("1 JUGANDO", "1 PLAYING")}</b>{/if}
   </span>
   <div class="spacer" data-tauri-drag-region></div>
 
   {#if store.info?.devOffline && store.account?.status !== "ready"}
-    <span class="dev" title="Build de desarrollo: mientras no haya una cuenta lista, se juega sin cuenta en un jugador">SIN CUENTA · DEV</span>
+    <span class="dev" title={t("Build de desarrollo: mientras no haya una cuenta lista, se juega sin cuenta en un jugador", "Development build: until an account is ready, you play offline in singleplayer")}>{t("SIN CUENTA · DEV", "NO ACCOUNT · DEV")}</span>
   {/if}
 
   <AccountMenu />
 
   <div class="wc">
-    <button class="h-ghost-icon" aria-label="Minimizar" onclick={() => windowControl("minimize")}><Icon name="min" size={14} /></button>
-    <button class="h-ghost-icon" aria-label="Maximizar" onclick={() => windowControl("maximize")}><Icon name="max" size={13} /></button>
-    <button class="h-ghost-icon" aria-label="Cerrar" onclick={() => windowControl("close")}><Icon name="close" size={14} /></button>
+    <button class="h-ghost-icon" aria-label={t("Minimizar", "Minimize")} onclick={() => windowControl("minimize")}><Icon name="min" size={14} /></button>
+    <button class="h-ghost-icon" aria-label={t("Maximizar", "Maximize")} onclick={() => windowControl("maximize")}><Icon name="max" size={13} /></button>
+    <button class="h-ghost-icon" aria-label={t("Cerrar", "Close")} onclick={() => windowControl("close")}><Icon name="close" size={14} /></button>
   </div>
 </header>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { i18n, t } from "$lib/i18n.svelte";
   // Captura en grande, dentro de la ventana. ← / → para pasar, Esc o clic afuera para cerrar.
   // Con `images` muestra cualquier lista de imágenes (galería de un modpack) sin "Abrir carpeta".
   import Icon from "./Icon.svelte";
@@ -20,7 +21,7 @@
     onfolder?: () => void;
   } = $props();
 
-  const fmt = (ms: number) => new Date(ms).toLocaleString("es-AR", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const fmt = (ms: number) => new Date(ms).toLocaleString(i18n.lang === "en" ? "en-US" : "es-AR", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const list = $derived(images ?? shots.map((s) => ({ url: shotUrl("full", profileId, s.name), label: fmt(s.taken) })));
   const shot = $derived(list[index]);
   const when = $derived(shot?.label ?? "");
@@ -39,19 +40,19 @@
 
 {#if shot}
   <div class="h-modal-back viewer" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
-    <div class="frame" role="dialog" aria-modal="true" aria-label={when || "Imagen"}>
+    <div class="frame" role="dialog" aria-modal="true" aria-label={when || t("Imagen", "Image")}>
       <img src={shot.url} alt={when} />
       <div class="info">
         <span class="h-readout"><span class="hot">{String(index + 1).padStart(2, "0")}</span><span class="dim">/ {String(list.length).padStart(2, "0")}</span></span>
         <span class="name">{when}</span>
         <span class="spacer"></span>
-        {#if onfolder}<button class="btn-txt" onclick={onfolder}><Icon name="folder" size={13} />Abrir carpeta</button>{/if}
-        <button class="h-ghost-icon" aria-label="Cerrar" onclick={onclose}><Icon name="close" size={14} /></button>
+        {#if onfolder}<button class="btn-txt" onclick={onfolder}><Icon name="folder" size={13} />{t("Abrir carpeta", "Open folder")}</button>{/if}
+        <button class="h-ghost-icon" aria-label={t("Cerrar", "Close")} onclick={onclose}><Icon name="close" size={14} /></button>
       </div>
     </div>
     {#if list.length > 1}
-      <button class="h-btn nav prev" aria-label="Anterior" onclick={() => go(-1)}><Icon name="back" size={18} /></button>
-      <button class="h-btn nav next" aria-label="Siguiente" onclick={() => go(1)}><span class="flip"><Icon name="back" size={18} /></span></button>
+      <button class="h-btn nav prev" aria-label={t("Anterior", "Previous")} onclick={() => go(-1)}><Icon name="back" size={18} /></button>
+      <button class="h-btn nav next" aria-label={t("Siguiente", "Next")} onclick={() => go(1)}><span class="flip"><Icon name="back" size={18} /></span></button>
     {/if}
   </div>
 {/if}

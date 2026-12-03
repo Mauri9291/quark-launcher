@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   import Face from "./Face.svelte";
   import Icon from "./Icon.svelte";
   import ProfileIcon from "./ProfileIcon.svelte";
@@ -17,21 +18,21 @@
       class="head"
       class:on={store.view.name === "player"}
       title={a.mcName ?? a.gamertag}
-      aria-label="Tu personaje"
+      aria-label={t("Tu personaje", "Your character")}
       onclick={() => (store.view = { name: "player" })}>
       <Face url={a.skinUrl} name={a.mcName ?? a.gamertag} size={38} />
       {#if a.status !== "ready"}<span class="h-led {a.status === 'pending_mojang' ? 'warn' : 'danger'}"></span>{/if}
     </button>
   {:else}
-    <button class="head empty" class:on={store.view.name === "player"} title="Iniciar sesión" aria-label="Iniciar sesión" onclick={() => (store.view = { name: "player" })}>
+    <button class="head empty" class:on={store.view.name === "player"} title={t("Iniciar sesión", "Sign in")} aria-label={t("Iniciar sesión", "Sign in")} onclick={() => (store.view = { name: "player" })}>
       <Icon name="plus" size={16} />
     </button>
   {/if}
   <div class="rail-sep"></div>
-  <button class="h-ghost-icon" class:active={store.view.name === "library"} title="Biblioteca" aria-label="Biblioteca" onclick={() => (store.view = { name: "library" })}>
+  <button class="h-ghost-icon" class:active={store.view.name === "library"} title={t("Biblioteca", "Library")} aria-label={t("Biblioteca", "Library")} onclick={() => (store.view = { name: "library" })}>
     <Icon name="grid" size={19} />
   </button>
-  <button class="h-ghost-icon" class:active={store.view.name === "explore"} title="Explorar mods y packs" aria-label="Explorar" onclick={() => (store.view = { name: "explore" })}>
+  <button class="h-ghost-icon" class:active={store.view.name === "explore"} title={t("Explorar mods y packs", "Explore mods and packs")} aria-label={t("Explorar", "Explore")} onclick={() => (store.view = { name: "explore" })}>
     <Icon name="compass" size={19} />
   </button>
   <div class="rail-sep"></div>
@@ -44,11 +45,11 @@
       aria-label={p.name}
       onclick={() => store.open(p.id)}><ProfileIcon {p} size={38} radius={11} /></button>
   {/each}
-  <button class="h-ghost-icon" title="Nuevo perfil" aria-label="Nuevo perfil" onclick={() => (store.newProfileOpen = true)}>
+  <button class="h-ghost-icon" title={t("Nuevo perfil", "New profile")} aria-label={t("Nuevo perfil", "New profile")} onclick={() => (store.newProfileOpen = true)}>
     <Icon name="plus" size={18} />
   </button>
   <div class="grow"></div>
-  <button class="h-ghost-icon" class:active={store.view.name === "settings"} title="Ajustes" aria-label="Ajustes" onclick={() => (store.view = { name: "settings" })}>
+  <button class="h-ghost-icon" class:active={store.view.name === "settings"} title={t("Ajustes", "Settings")} aria-label={t("Ajustes", "Settings")} onclick={() => (store.view = { name: "settings" })}>
     <Icon name="gear" size={19} />
   </button>
 </nav>
