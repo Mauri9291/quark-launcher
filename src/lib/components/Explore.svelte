@@ -183,7 +183,7 @@
       <p class="sub">{t("Creá un perfil primero para instalarle contenido.", "Create a profile first to install content into it.")}</p>
     {:else if needsLoader}
       <div class="empty">
-        <p class="sub">{t(`${target.name} es Vanilla: ${kind === "mod" ? "los mods" : "los shaders"} necesitan un perfil con Fabric o NeoForge. Elegí otro perfil arriba o creá uno nuevo.`, `${target.name} is Vanilla: ${kind === "mod" ? "mods" : "shaders"} need a profile with Fabric or NeoForge. Pick another profile above or create a new one.`)}</p>
+        <p class="sub">{t(`${target.name} es Vanilla: ${kind === "mod" ? "los mods" : "los shaders"} necesitan un perfil con un cargador de mods. Elegí otro perfil arriba o creá uno nuevo.`, `${target.name} is Vanilla: ${kind === "mod" ? "mods" : "shaders"} need a profile with a mod loader. Pick another profile above or create a new one.`)}</p>
         <button class="btn-txt" onclick={() => (store.newProfileOpen = true)}><Icon name="plus" size={13} stroke={2} />{t("Nuevo perfil", "New profile")}</button>
       </div>
     {:else if error}

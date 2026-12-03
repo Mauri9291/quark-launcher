@@ -259,7 +259,7 @@
         <div class="h-settings-section">
           <h3>{t("Juego", "Game")}</h3>
           <div class="h-settings-row">
-            <div><div class="rt">{t("Versión", "Version")}</div><div class="sub">{t("Quilt y Forge llegan después.", "Quilt and Forge come later.")}</div></div>
+            <div><div class="rt">{t("Versión", "Version")}</div><div class="sub">{t("La de Minecraft y la del cargador quedan fijas al crear el perfil.", "Minecraft’s and the loader’s are set when the profile is created.")}</div></div>
             <span class="src">{p.mcVersion} · {loaderLabel(p)}{p.loaderVersion ? ` ${p.loaderVersion}` : ""}</span>
           </div>
           <div class="h-settings-row">

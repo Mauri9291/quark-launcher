@@ -35,6 +35,7 @@
   // se elige el cargador y el menú muestra solo sus versiones. Antes se mezclaban todas y se
   // elegía sola la más nueva, que casi siempre era la de Fabric.
   const LOADER_ORDER = ["fabric", "neoforge", "forge", "quilt"];
+  const KNOWN = ["vanilla", ...LOADER_ORDER];
   let loader = $state<string | null>(null);
   function loadersOf(d: PackDetail): string[] {
     const set = new Set(d.versions.flatMap((v) => v.loaders));
@@ -53,7 +54,7 @@
   };
   const loaders = $derived(detail ? loadersOf(detail) : []);
   const shownVersions = $derived(detail ? detail.versions.filter((v) => !loader || v.loaders.includes(loader)) : []);
-  const soon = (l: string) => l !== "fabric" && l !== "neoforge" && l !== "vanilla";
+  const soon = (l: string) => !KNOWN.includes(l);
 
   function loadDetail() {
     if (!projectId) return;
@@ -63,9 +64,8 @@
       (d) => {
         if (projectId !== id) return;
         detail = d;
-        // Fabric si el pack lo tiene; si no, NeoForge; si no, lo que haya.
-        const ls = loadersOf(d);
-        pickLoader(ls.includes("fabric") ? "fabric" : ls.includes("neoforge") ? "neoforge" : (ls[0] ?? null), d);
+        // El primero según LOADER_ORDER: Fabric si el pack lo tiene, si no NeoForge, Forge, Quilt.
+        pickLoader(loadersOf(d)[0] ?? null, d);
       },
       (e) => projectId === id && (error = String(e)),
     );
@@ -91,7 +91,7 @@
   const blockedBy = $derived.by(() => {
     if (summary) return summary.supported ? null : loaderName(summary.loader);
     const ls = version?.loaders ?? [];
-    if (!ls.length || ls.includes("fabric") || ls.includes("neoforge")) return null;
+    if (!ls.length || ls.some((l) => KNOWN.includes(l))) return null;
     return loaderName(ls[0]);
   });
   const title = $derived(detail?.title ?? file?.summary.name ?? file?.name ?? "");

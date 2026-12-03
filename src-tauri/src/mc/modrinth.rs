@@ -43,14 +43,18 @@ fn loaders_for(kind: &str, profile: &Profile) -> Result<Vec<String>> {
     match kind {
         "mod" => {
             if profile.loader == "vanilla" {
-                bail!("Los mods necesitan un perfil con Fabric o NeoForge");
+                bail!("Los mods necesitan un perfil con un cargador de mods (Fabric, Quilt, Forge o NeoForge)");
+            }
+            // Quilt carga también los mods de Fabric.
+            if profile.loader == "quilt" {
+                return Ok(vec!["quilt".into(), "fabric".into()]);
             }
             Ok(vec![profile.loader.clone()])
         }
         "resourcepack" => Ok(vec!["minecraft".into()]),
         "shader" => {
             if profile.loader == "vanilla" {
-                bail!("Los shaders necesitan un perfil con Fabric o NeoForge (y el mod Iris)");
+                bail!("Los shaders necesitan un perfil con un cargador de mods (y el mod Iris u OptiFine)");
             }
             Ok(vec!["iris".into(), "optifine".into(), "canvas".into()])
         }

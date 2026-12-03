@@ -11,7 +11,7 @@
   let nameTouched = $state(false);
   let version = $state("");
   let kind = $state<"release" | "snapshot" | "old">("release");
-  let loader = $state<"vanilla" | "fabric" | "neoforge">("vanilla");
+  let loader = $state<"vanilla" | "fabric" | "quilt" | "forge" | "neoforge">("vanilla");
   // Versiones de Minecraft que tiene el cargador elegido (null = todas).
   let supported = $state<Set<string> | null>(null);
   let supportedFor = $state("vanilla");
@@ -149,19 +149,24 @@
   <div class="h-segment">
     <button class="h-segment-btn" class:active={loader === "vanilla"} onclick={() => (loader = "vanilla")}>Vanilla</button>
     <button class="h-segment-btn" class:active={loader === "fabric"} onclick={() => (loader = "fabric")}>Fabric</button>
-    <button class="h-segment-btn" disabled title={t("Próximamente", "Coming soon")}>Quilt</button>
-    <button class="h-segment-btn" disabled title={t("Próximamente", "Coming soon")}>Forge</button>
+    <button class="h-segment-btn" class:active={loader === "quilt"} onclick={() => (loader = "quilt")}>Quilt</button>
+    <button class="h-segment-btn" class:active={loader === "forge"} onclick={() => (loader = "forge")}>Forge</button>
     <button class="h-segment-btn" class:active={loader === "neoforge"} onclick={() => (loader = "neoforge")}>NeoForge</button>
   </div>
 </div>
 
 {#if loader === "fabric"}
   <p class="sub hint">{t(`Se usa la última versión estable de Fabric para ${version || "esa versión"}. Los mods se agregan después desde Explorar.`, `The latest stable Fabric for ${version || "that version"} is used. Mods are added later from Explore.`)}</p>
-{:else if loader === "neoforge"}
+{:else if loader !== "vanilla"}
+  {@const name = LOADER_NAMES[loader]}
   {#if supportedError}
-    <p class="err">{t("No se pudo leer la lista de versiones de NeoForge.", "Couldn’t read NeoForge’s version list.")}</p>
+    <p class="err">{t(`No se pudo leer la lista de versiones de ${name}.`, `Couldn’t read ${name}’s version list.`)}</p>
   {:else if loadingSupported}
-    <p class="sub hint">{t("Buscando qué versiones tienen NeoForge…", "Checking which versions have NeoForge…")}</p>
+    <p class="sub hint">{t(`Buscando qué versiones tienen ${name}…`, `Checking which versions have ${name}…`)}</p>
+  {:else if loader === "quilt"}
+    <p class="sub hint">{t(`Se usa la última versión estable de Quilt para ${version || "esa versión"}. Quilt carga también los mods de Fabric. Los mods se agregan después desde Explorar.`, `The latest stable Quilt for ${version || "that version"} is used. Quilt also loads Fabric mods. Mods are added later from Explore.`)}</p>
+  {:else if loader === "forge"}
+    <p class="sub hint">{t(`Se usa la versión recomendada de Forge para ${version || "esa versión"} (desde 1.7.10). La primera vez que se juega, Quark instala Forge: tarda un poco más. Los mods se agregan después desde Explorar.`, `The recommended Forge for ${version || "that version"} is used (1.7.10 and up). The first time you play, Quark installs Forge: it takes a bit longer. Mods are added later from Explore.`)}</p>
   {:else}
     <p class="sub hint">{t(`Se usa la última versión estable de NeoForge para ${version || "esa versión"} (desde 1.20.2). La primera vez que se juega, Quark parchea Minecraft: tarda un poco más. Los mods se agregan después desde Explorar.`, `The latest stable NeoForge for ${version || "that version"} is used (1.20.2 and up). The first time you play, Quark patches Minecraft: it takes a bit longer. Mods are added later from Explore.`)}</p>
   {/if}

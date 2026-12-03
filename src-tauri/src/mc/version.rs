@@ -157,7 +157,7 @@ pub fn plan_libraries(version: &Value, libs: &Path) -> LibraryPlan {
         let is_native_artifact = name.contains(":natives-windows") && !name.contains("arm64") && !name.contains("x86");
 
         if let Some(artifact) = lib.get("downloads").and_then(|d| d.get("artifact")) {
-            // Sin URL: la genera el instalador del cargador (NeoForge). Va al classpath igual.
+            // Sin URL: la trae o la genera el instalador del cargador (Forge, NeoForge). Va al classpath igual.
             if artifact["url"].as_str() == Some("") {
                 if let Some(path) = artifact["path"].as_str().map(|p| libs.join(p)) {
                     if !plan.classpath.contains(&path) {
@@ -272,7 +272,7 @@ fn lib_key(lib: &Value) -> Option<String> {
     Some(format!("{g}:{a}:{classifier}"))
 }
 
-/// Vanilla + cargador (Fabric, NeoForge) en un solo JSON: las librerías del cargador ganan sobre
+/// Vanilla + cargador (Fabric, Quilt, Forge, NeoForge) en un solo JSON: las librerías del cargador ganan sobre
 /// las de Vanilla, se cambia la clase principal y se suman los argumentos.
 pub fn merge_loader(mut vanilla: Value, fabric: &Value) -> Value {
     let fabric_libs = fabric["libraries"].as_array().cloned().unwrap_or_default();
@@ -285,6 +285,11 @@ pub fn merge_loader(mut vanilla: Value, fabric: &Value) -> Value {
 
     if let Some(main) = fabric["mainClass"].as_str() {
         vanilla["mainClass"] = Value::String(main.into());
+    }
+    // Forge hasta 1.12.2: argumentos en el formato viejo, que reemplazan a los de Vanilla (los
+    // trae completos, con el `--tweakClass` sumado).
+    if let Some(legacy) = fabric["minecraftArguments"].as_str() {
+        vanilla["minecraftArguments"] = Value::String(legacy.into());
     }
     for kind in ["jvm", "game"] {
         if let Some(extra) = fabric["arguments"][kind].as_array() {

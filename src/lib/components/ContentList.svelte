@@ -295,7 +295,7 @@
 {#if ofKind.length === 0}
   {#if note}<p class="note">{note}</p>{/if}
   <p class="sub">
-    {p.loader === "vanilla" ? t("Este perfil es Vanilla: se le pueden agregar resource packs. Para mods y shaders, creá un perfil con Fabric o NeoForge.", "This profile is Vanilla: you can add resource packs. For mods and shaders, create a profile with Fabric or NeoForge.") : EMPTY[kind]}
+    {p.loader === "vanilla" ? t("Este perfil es Vanilla: se le pueden agregar resource packs. Para mods y shaders, creá un perfil con un cargador de mods (Fabric, Quilt, Forge o NeoForge).", "This profile is Vanilla: you can add resource packs. For mods and shaders, create a profile with a mod loader (Fabric, Quilt, Forge or NeoForge).") : EMPTY[kind]}
   </p>
 {:else}
   <!-- Con la comprobación automática, "todo al día" lo dice el "Revisado hace…" de arriba. -->

@@ -90,6 +90,11 @@ pub async fn loader_mc_versions(state: State<'_, AppState>, loader: String) -> R
             let all = crate::mc::neoforge::all_versions(&state.http).await.map_err(err)?;
             Ok(Some(crate::mc::neoforge::mc_versions(&all)))
         }
+        "forge" => {
+            let promos = crate::mc::forge::promotions(&state.http).await.map_err(err)?;
+            Ok(Some(crate::mc::forge::mc_versions(&promos)))
+        }
+        "quilt" => Ok(Some(crate::mc::quilt::mc_versions(&state.http).await.map_err(err)?)),
         _ => Ok(None),
     }
 }
@@ -101,6 +106,8 @@ pub async fn create_profile(state: State<'_, AppState>, name: String, mc_version
         "vanilla" => None,
         "fabric" => Some(fabric::latest_loader(&state.http, &mc_version).await.map_err(err)?),
         "neoforge" => Some(crate::mc::neoforge::latest(&state.http, &mc_version).await.map_err(err)?),
+        "forge" => Some(crate::mc::forge::latest(&state.http, &mc_version).await.map_err(err)?),
+        "quilt" => Some(crate::mc::quilt::latest_loader(&state.http, &mc_version).await.map_err(err)?),
         other => return Err(loc(format!("El cargador «{other}» todavía no está disponible"))),
     };
     profiles::create(&state.paths, &name, &mc_version, &loader, loader_version).map_err(err)

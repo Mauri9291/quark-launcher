@@ -78,7 +78,7 @@
   }
 
   const loaderName = (l: string) => ({ fabric: "Fabric", forge: "Forge", neoforge: "NeoForge", quilt: "Quilt" })[l] ?? l;
-  const needs = (h: PackHit) => loaderName(h.loaders.find((l) => l !== "fabric" && l !== "neoforge") ?? "forge");
+  const needs = (h: PackHit) => loaderName(h.loaders.find((l) => !["fabric", "quilt", "forge", "neoforge"].includes(l)) ?? h.loaders[0] ?? "");
 
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape" && !open && !file) onclose();

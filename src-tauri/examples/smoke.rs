@@ -1,11 +1,12 @@
 //! Prueba de punta a punta (solo desarrollo): instala una versión en la carpeta real de datos
 //! de Quark, la lanza sin cuenta y la cierra al ver que cargó el render.
-//! Uso: cargo run --example smoke -- <versión> [fabric|neoforge [proyecto-de-modrinth ...]]
+//! Uso: cargo run --example smoke -- <versión> [fabric|quilt|forge|neoforge [proyecto-de-modrinth ...]]
 //! Ej.:  cargo run --example smoke -- 1.21.10 fabric sodium modmenu
 //!       cargo run --example smoke -- 1.21.1 neoforge
+//!       cargo run --example smoke -- 1.7.10 forge
 
 use std::sync::Arc;
-use quark_lib::mc::{fabric, install, neoforge, launch, logxml::LogXml, modrinth, paths::Paths, profiles};
+use quark_lib::mc::{fabric, forge, install, neoforge, quilt, launch, logxml::LogXml, modrinth, paths::Paths, profiles};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 #[tokio::main]
@@ -20,6 +21,8 @@ async fn main() -> anyhow::Result<()> {
     let lv = match loader.as_str() {
         "fabric" => Some(fabric::latest_loader(&client, &version).await?),
         "neoforge" => Some(neoforge::latest(&client, &version).await?),
+        "forge" => Some(forge::latest(&client, &version).await?),
+        "quilt" => Some(quilt::latest_loader(&client, &version).await?),
         _ => None,
     };
     let mut p = profiles::create(&paths, &format!("smoke {version} {loader}"), &version, &loader, lv.clone())?;
@@ -58,16 +61,16 @@ async fn main() -> anyhow::Result<()> {
         .args(&cmd.args).current_dir(&cmd.cwd)
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
         .spawn()?;
-    let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut err = BufReader::new(child.stderr.take().unwrap()).lines();
-    let deadline = tokio::time::sleep(std::time::Duration::from_secs(120));
+    let mut out = BufReader::new(child.stdout.take().unwrap()).split(b'\n');
+    let mut err = BufReader::new(child.stderr.take().unwrap()).split(b'\n');
+    let deadline = tokio::time::sleep(std::time::Duration::from_secs(240));
     tokio::pin!(deadline);
     let mut ok = false;
     let mut xml = LogXml::default();
     'outer: loop {
         tokio::select! {
-            l = out.next_line() => match l? { Some(raw) => for l in xml.push(&raw) { println!("OUT {l}"); if l.contains("Backend library") || l.contains("Sound engine started") { ok = true; } if (l.contains("Loading") && l.contains("mods")) || l.contains("ModLauncher") || l.contains("NeoForge") && l.contains("mod") { eprintln!("{l}"); } if l.contains("Sound engine started") { break 'outer; } } None => break 'outer },
-            l = err.next_line() => if let Some(l) = l? { println!("ERR {l}"); },
+            l = out.next_segment() => match l? { Some(raw) => for l in xml.push(String::from_utf8_lossy(&raw).trim_end()) { println!("OUT {l}"); if l.contains("Backend library") || l.contains("Sound engine started") { ok = true; } if (l.contains("Loading") && l.contains("mods")) || l.contains("ModLauncher") || l.contains("Forge") && l.contains("mod") || l.contains("Quilt Loader") { eprintln!("{l}"); } if l.contains("Sound engine started") { break 'outer; } } None => break 'outer },
+            l = err.next_segment() => if let Some(l) = l? { println!("ERR {}", String::from_utf8_lossy(&l).trim_end()); },
             _ = &mut deadline => { eprintln!("Tiempo agotado"); break; }
             s = child.wait() => { eprintln!("El juego terminó solo: {s:?}"); break; }
         }

@@ -10,9 +10,12 @@ use serde_json::Value;
 
 use super::download::{self, Job, Progress};
 use super::fabric;
+use super::forge;
+use super::installer;
 use super::java;
 use super::jdks;
 use super::neoforge;
+use super::quilt;
 use super::profiles::Profile;
 use super::paths::Paths;
 use super::version::{self, VirtualKind};
@@ -36,7 +39,7 @@ pub struct Prepared {
 #[serde(rename_all = "camelCase")]
 pub struct InstallEvent {
     pub id: String,
-    /// meta · download · loader (processors de NeoForge: files = pasos) · pack (archivos de
+    /// meta · download · loader (processors de Forge/NeoForge: files = pasos) · pack (archivos de
     /// un modpack) · extract · done
     pub stage: &'static str,
     pub progress: Progress,
@@ -81,26 +84,35 @@ pub async fn prepare(
     send("meta", Progress::default());
 
     let mut version = load_version_json(client, paths, mc_version).await?;
-    if profile.loader == "fabric" {
-        let lv = profile.loader_version.as_deref().ok_or_else(|| anyhow!("El perfil no tiene versión de Fabric"))?;
-        let fj = fabric::profile_json(client, paths, mc_version, lv)
-            .await
-            .map_err(|e| anyhow!("No se pudo bajar Fabric {lv}: {e:#}"))?;
+    if profile.loader == "fabric" || profile.loader == "quilt" {
+        let quilt = profile.loader == "quilt";
+        let name = if quilt { "Quilt" } else { "Fabric" };
+        let lv = profile.loader_version.as_deref().ok_or_else(|| anyhow!("El perfil no tiene versión de {name}"))?;
+        let fj = if quilt {
+            quilt::profile_json(client, paths, mc_version, lv).await
+        } else {
+            fabric::profile_json(client, paths, mc_version, lv).await
+        }
+        .map_err(|e| anyhow!("No se pudo bajar {name} {lv}: {e:#}"))?;
         version = version::merge_loader(version, &fj);
     }
     let mut jobs: Vec<Job> = Vec::new();
 
-    // NeoForge: el perfil sale del instalador; sus librerías se bajan con todo lo demás y los
-    // processors corren después, cuando ya están el jar de Minecraft y Java.
-    let mut neo: Option<(String, neoforge::Installer)> = None;
-    if profile.loader == "neoforge" {
-        let nv = profile.loader_version.clone().ok_or_else(|| anyhow!("El perfil no tiene versión de NeoForge"))?;
-        let inst = neoforge::load(client, paths, &nv)
-            .await
-            .map_err(|e| anyhow!("No se pudo bajar NeoForge {nv}: {e:#}"))?;
+    // Forge y NeoForge: el perfil sale del instalador; sus librerías se bajan con todo lo demás
+    // y los processors corren después, cuando ya están el jar de Minecraft y Java.
+    let mut forge_like: Option<installer::Installer> = None;
+    if profile.loader == "neoforge" || profile.loader == "forge" {
+        let name = if profile.loader == "forge" { "Forge" } else { "NeoForge" };
+        let lv = profile.loader_version.clone().ok_or_else(|| anyhow!("El perfil no tiene versión de {name}"))?;
+        let inst = if profile.loader == "forge" {
+            forge::load(client, paths, mc_version, &lv).await
+        } else {
+            neoforge::load(client, paths, &lv).await
+        }
+        .map_err(|e| anyhow!("No se pudo bajar {name} {lv}: {e:#}"))?;
         version = version::merge_loader(version, &inst.version);
-        jobs.extend(neoforge::jobs(&inst, &paths.libraries()));
-        neo = Some((nv, inst));
+        jobs.extend(installer::jobs(&inst, &paths.libraries()));
+        forge_like = Some(inst);
     }
 
     // Jar del cliente
@@ -187,14 +199,14 @@ pub async fn prepare(
     }
     let java_path = chosen_java.unwrap_or_else(|| java::java_exe(&paths.runtimes(), &component));
 
-    if let Some((nv, inst)) = neo {
-        if !neoforge::processed(paths, &nv) {
-            let total = neoforge::client_steps(&inst);
+    if let Some(inst) = forge_like {
+        if !installer::processed(paths, &inst.id) {
+            let total = installer::client_steps(&inst);
             send("loader", Progress { files_total: total, ..Default::default() });
             let (paths2, mc, jar, java, s) = (paths.clone(), mc_version.to_string(), client_jar.clone(), java_path.clone(), send.clone());
             let step = std::sync::atomic::AtomicU64::new(0);
             tokio::task::spawn_blocking(move || {
-                neoforge::run_processors(&paths2, &inst, &nv, &mc, &jar, &java, &|_| {
+                installer::run_processors(&paths2, &inst, &mc, &jar, &java, &|_| {
                     let n = step.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                     s("loader", Progress { files_done: n.min(total), files_total: total, ..Default::default() });
                 })

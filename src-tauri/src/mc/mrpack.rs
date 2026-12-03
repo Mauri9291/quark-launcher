@@ -48,7 +48,7 @@ pub struct PackDeps {
 
 impl PackDeps {
     pub fn supported(&self) -> bool {
-        matches!(self.loader.as_str(), "vanilla" | "fabric" | "neoforge")
+        matches!(self.loader.as_str(), "vanilla" | "fabric" | "quilt" | "forge" | "neoforge")
     }
 }
 
@@ -135,6 +135,11 @@ pub fn read_index(bytes: &[u8]) -> Result<PackIndex> {
         .iter()
         .find_map(|(k, name)| d.get(*k).map(|v| (name.to_string(), Some(v.clone()))))
         .unwrap_or(("vanilla".into(), None));
+    // Forge: algunos packs escriben `1.20.1-47.3.0`; Quark guarda solo `47.3.0`.
+    let loader_version = match loader.as_str() {
+        "forge" => loader_version.map(|v| super::forge::normalize(&minecraft, &v)),
+        _ => loader_version,
+    };
     Ok(PackIndex { name: raw.name, version_id: raw.version_id, files, deps: PackDeps { minecraft, loader, loader_version } })
 }
 
@@ -199,12 +204,7 @@ pub fn extract_overrides(bytes: &[u8], game_dir: &Path) -> Result<u32> {
 /// antes de crear nada si el pack pide un cargador que Quark no soporta.
 pub fn create_profile(paths: &Paths, index: &PackIndex, title: Option<String>, pack: PackRef) -> Result<Profile> {
     if !index.deps.supported() {
-        let name = match index.deps.loader.as_str() {
-            "forge" => "Forge",
-            "quilt" => "Quilt",
-            other => other,
-        };
-        bail!("Este modpack necesita {name}: Quark todavía no lo soporta");
+        bail!("Este modpack necesita {}: Quark todavía no lo soporta", index.deps.loader);
     }
     let name = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| index.name.clone());
     let name = if name.trim().is_empty() { "Modpack".to_string() } else { name };
@@ -363,13 +363,15 @@ mod tests {
     }
 
     #[test]
-    fn forge_no_soportado() {
-        for (k, name) in [("forge", "forge"), ("quilt-loader", "quilt")] {
-            let b = pack(index(vec![], serde_json::json!({"minecraft":"1.20.1", k: "47.0"})), &[]);
+    fn cargadores_soportados() {
+        for (k, name, v) in [("forge", "forge", "47.3.0"), ("quilt-loader", "quilt", "0.30.2")] {
+            let b = pack(index(vec![], serde_json::json!({"minecraft":"1.20.1", k: v})), &[]);
             let i = read_index(&b).unwrap();
-            assert_eq!(i.deps.loader, name);
-            assert!(!i.deps.supported());
+            assert_eq!((i.deps.loader.as_str(), i.deps.loader_version.as_deref()), (name, Some(v)));
+            assert!(i.deps.supported());
         }
+        let b = pack(index(vec![], serde_json::json!({"minecraft":"1.20.1", "forge": "1.20.1-47.3.0"})), &[]);
+        assert_eq!(read_index(&b).unwrap().deps.loader_version.as_deref(), Some("47.3.0"));
         let b = pack(index(vec![], serde_json::json!({"minecraft":"1.21.1", "neoforge": "21.1.77"})), &[]);
         let i = read_index(&b).unwrap();
         assert_eq!((i.deps.loader.as_str(), i.deps.loader_version.as_deref()), ("neoforge", Some("21.1.77")));
@@ -459,11 +461,11 @@ mod install_tests {
     }
 
     #[test]
-    fn forge_no_crea_perfil() {
-        let paths = tmp_paths("forge");
+    fn cargador_desconocido_no_crea_perfil() {
+        let paths = tmp_paths("raro");
         let pack = PackRef { source: "file".into(), project_id: None, version_id: None };
-        let e = create_profile(&paths, &idx("forge"), None, pack).unwrap_err().to_string();
-        assert!(e.contains("Forge"), "{e}");
+        let e = create_profile(&paths, &idx("liteloader"), None, pack).unwrap_err().to_string();
+        assert!(e.contains("liteloader"), "{e}");
         assert!(profiles::list(&paths).is_empty());
         let _ = std::fs::remove_dir_all(&paths.root);
     }

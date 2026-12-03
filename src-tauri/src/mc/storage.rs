@@ -25,7 +25,7 @@ pub struct Usage {
 
 /// Cachés que se pueden borrar: se rehacen solas. `cache/icons` (texturas sacadas del juego)
 /// no entra: los íconos de perfil dependen de ella.
-const CACHES: [&str; 5] = ["thumbs", "modicons", "neoforge", "modrinth", "jdk"];
+const CACHES: [&str; 6] = ["thumbs", "modicons", "neoforge", "forge", "modrinth", "jdk"];
 
 pub fn dir_size(path: &Path) -> u64 {
     let Ok(rd) = std::fs::read_dir(path) else { return 0 };

@@ -1,6 +1,7 @@
 pub mod download;
 pub mod fabric;
 pub mod fabricmeta;
+pub mod forge;
 pub mod icons;
 pub mod install;
 pub mod java;
@@ -10,7 +11,9 @@ pub mod logxml;
 pub mod modicons;
 pub mod modpacks;
 pub mod modrinth;
+pub mod installer;
 pub mod neoforge;
+pub mod quilt;
 pub mod mrpack;
 pub mod paths;
 pub mod profiles;

@@ -11,9 +11,9 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     pub mc_version: String,
-    /// vanilla · fabric · neoforge (quilt y forge llegan después)
+    /// vanilla · fabric · quilt · forge · neoforge
     pub loader: String,
-    /// Versión del cargador (Fabric loader o NeoForge), si no es Vanilla.
+    /// Versión del cargador (Fabric/Quilt loader, Forge o NeoForge), si no es Vanilla.
     #[serde(default)]
     pub loader_version: Option<String>,
     /// Tono del acento del perfil (0–359).

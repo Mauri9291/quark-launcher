@@ -28,7 +28,7 @@
         <button class="path" onclick={() => (step = "empty")}>
           <span class="p-ico empty"><Icon name="cube" size={22} /></span>
           <span class="p-title">{t("Perfil vacío", "Empty profile")}</span>
-          <span class="sub">{t("Vanilla, Fabric o NeoForge. Los mods los agregás vos desde Explorar.", "Vanilla, Fabric or NeoForge. You add mods yourself from Explore.")}</span>
+          <span class="sub">{t("Vanilla, Fabric, Quilt, Forge o NeoForge. Los mods los agregás vos desde Explorar.", "Vanilla, Fabric, Quilt, Forge or NeoForge. You add mods yourself from Explore.")}</span>
         </button>
         <button class="path" onclick={() => (step = "pack")}>
           <span class="p-ico pack"><Icon name="grid" size={22} /></span>

@@ -6,7 +6,7 @@
 
   let { p, compact = false }: { p: Profile; compact?: boolean } = $props();
   const t = $derived(store.task(p.id));
-  // En "loader" (processors de NeoForge) el progreso va por pasos, no por bytes.
+  // En "loader" (processors de Forge y NeoForge) el progreso va por pasos, no por bytes.
   const isLoader = $derived(t.stage === "loader");
   const pct = $derived(
     !t.progress ? 0

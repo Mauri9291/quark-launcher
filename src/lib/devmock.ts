@@ -224,12 +224,12 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "open_data_dir":
       return undefined as T;
     case "loader_mc_versions":
-      return (args.loader === "neoforge" ? manifest.versions.filter((v) => v.kind === "release").slice(0, 6).map((v) => v.id) : null) as T;
+      return (["neoforge", "forge", "quilt"].includes(String(args.loader)) ? manifest.versions.filter((v) => v.kind === "release").slice(0, 6).map((v) => v.id) : null) as T;
     case "create_profile": {
       const name = String(args.name).trim();
       if (!name) throw "El perfil necesita un nombre";
       const loader = String(args.loader ?? "vanilla");
-      const p: Profile = { id: name.toLowerCase().replace(/\W+/g, "-"), name, mcVersion: String(args.mcVersion), loader, loaderVersion: loader === "fabric" ? "0.17.3" : loader === "neoforge" ? "21.1.268" : null, hue: pickHue(profiles.slice(0, 8).map((x) => x.hue)), icon: "mc:" + MOCK_ICONS[Math.floor(Math.random() * MOCK_ICONS.length)], ramMb: 4096, createdAt: Date.now(), lastPlayed: null, playedSecs: 0, installed: false };
+      const p: Profile = { id: name.toLowerCase().replace(/\W+/g, "-"), name, mcVersion: String(args.mcVersion), loader, loaderVersion: ({ fabric: "0.17.3", quilt: "0.30.2", forge: "47.4.28", neoforge: "21.1.268" } as Record<string, string>)[loader] ?? null, hue: pickHue(profiles.slice(0, 8).map((x) => x.hue)), icon: "mc:" + MOCK_ICONS[Math.floor(Math.random() * MOCK_ICONS.length)], ramMb: 4096, createdAt: Date.now(), lastPlayed: null, playedSecs: 0, installed: false };
       profiles = [p, ...profiles];
       return p as T;
     }
