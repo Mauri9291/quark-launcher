@@ -15,5 +15,6 @@ pub mod mrpack;
 pub mod paths;
 pub mod profiles;
 pub mod shots;
+pub mod storage;
 pub mod stats;
 pub mod version;

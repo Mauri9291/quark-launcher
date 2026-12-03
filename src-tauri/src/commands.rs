@@ -462,6 +462,32 @@ async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<St
     push_log(app, id, format!("[Quark] Minecraft {} · {} MB de RAM{} · {who}", eff.mc_version, eff.ram_mb, general(eff.mem_global)));
     push_log(app, id, format!("[Quark] Arranque de Java «{}»{}: {}", eff.java_preset, general(eff.java_global), launch::java_flags(&eff).join(" ")));
 
+    let (on_launch, open_log) = {
+        let s = state.settings.lock().unwrap();
+        (s.on_launch.clone(), s.open_log_on_crash)
+    };
+
+    // "Cerrarse": el juego arranca suelto (sin registro ni tiempo jugado) y Quark se cierra.
+    if on_launch == "close" {
+        let mut c = std::process::Command::new(&cmd.java);
+        c.args(&cmd.args).current_dir(&cmd.cwd).stdout(Stdio::null()).stderr(Stdio::null()).stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: sobrevive a Quark.
+            c.creation_flags(0x0800_0000 | 0x0000_0008 | 0x0000_0200);
+        }
+        c.spawn().map_err(|e| anyhow::anyhow!("No se pudo abrir Java ({}): {e}", cmd.java.display()))?;
+        profile.last_played = Some(profiles::now_ms());
+        let _ = profiles::save(&state.paths, &profile);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            app.exit(0);
+        });
+        return Ok(());
+    }
+
     let mut child = {
         let mut c = tokio::process::Command::new(&cmd.java);
         c.args(&cmd.args).current_dir(&cmd.cwd).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
@@ -476,6 +502,11 @@ async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<St
     profile.last_played = Some(started);
     let _ = profiles::save(&state.paths, &profile);
     emit_state(app, GameState { id: id.into(), state: "running", code: None, error: None, started_ms: Some(started) });
+    if on_launch == "minimize" {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.minimize();
+        }
+    }
 
     for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>),
                    child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)]
@@ -544,8 +575,47 @@ async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<St
         Some(0) | None => None,
         Some(c) => Some(format!("Minecraft se cerró con un error (código {c}). Mirá el registro.")),
     };
+    let crashed = error.is_some();
     emit_state(app, GameState { id: id.into(), state: "stopped", code, error, started_ms: None });
+    // Volver a Quark al cerrar el último juego, si se había minimizado.
+    if on_launch == "minimize" && state.running.lock().unwrap().keys().all(|k| k == id) {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }
+    if crashed && open_log {
+        let _ = app.emit("open-log", id);
+    }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn storage_usage(state: State<'_, AppState>) -> Res<crate::mc::storage::Usage> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || crate::mc::storage::usage(&paths)).await.map_err(|e| e.to_string())
+}
+
+/// Borra las cachés y los Java que no usa ningún perfil (ni lo general). Devuelve los bytes liberados.
+#[tauri::command]
+pub async fn storage_clear_cache(state: State<'_, AppState>) -> Res<u64> {
+    let paths = state.paths.clone();
+    let settings = state.settings.lock().unwrap().clone();
+    if !state.busy.lock().unwrap().is_empty() || !state.running.lock().unwrap().is_empty() {
+        return Err("Esperá a que termine lo que se está instalando o jugando.".into());
+    }
+    tokio::task::spawn_blocking(move || {
+        let profiles: Vec<profiles::Profile> = profiles::list(&paths).iter().map(|p| crate::settings::effective(p, &settings)).collect();
+        let keep = crate::mc::storage::runtimes_in_use(&paths, &profiles);
+        crate::mc::storage::clear_cache(&paths, &keep)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_data_dir(state: State<AppState>) -> Res<()> {
+    open::that_detached(&state.paths.root).map_err(|e| e.to_string())
 }
 
 /// Id del mod que rompió el arranque, si la línea del registro lo dice:
