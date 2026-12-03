@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   import ContentList from "./ContentList.svelte";
   import Icon from "./Icon.svelte";
   import IconEditor from "./IconEditor.svelte";
@@ -8,7 +9,7 @@
   import { api, type ContentKind, type JavaOptions, type JavaPreset, type JavaSource, type Profile } from "$lib/api";
   import { ago, loaderLabel, store } from "$lib/store.svelte";
   import { tick, untrack } from "svelte";
-  import { PRESETS, PRESET_DESC, RAM_MAX, RAM_MIN, SOURCE_INFO, SOURCE_ORDER, gb } from "$lib/java";
+  import { presets, PRESET_DESC, RAM_MAX, RAM_MIN, SOURCE_INFO, SOURCE_ORDER, gb } from "$lib/java";
 
   let { p }: { p: Profile } = $props();
 
@@ -24,11 +25,11 @@
 
   // Derivado aparte: un refresh trae un objeto nuevo del mismo perfil y no tiene que contar como cambio.
   const pid = $derived(p.id);
-  const t = $derived(store.task(p.id));
-  const busy = $derived(t.state !== "stopped");
+  const task = $derived(store.task(p.id));
+  const busy = $derived(task.state !== "stopped");
   const logs = $derived(store.logs[p.id] ?? []);
-  const instrument = $derived(t.state === "running" ? "running" : busy ? "installing" : "idle");
-  const progress = $derived(t.state === "launching" ? 1 : t.progress && t.progress.bytes_total ? t.progress.bytes_done / t.progress.bytes_total : 0);
+  const instrument = $derived(task.state === "running" ? "running" : busy ? "installing" : "idle");
+  const progress = $derived(task.state === "launching" ? 1 : task.progress && task.progress.bytes_total ? task.progress.bytes_done / task.progress.bytes_total : 0);
 
   $effect(() => {
     // Al cambiar de perfil: traer su registro y su RAM.
@@ -200,7 +201,7 @@
         <span class="sub">{ago(p.lastPlayed)}</span>
       </div>
       <div class="title">
-        <button class="ico-btn" title="Cambiar icono y color" aria-label="Cambiar icono y color" onclick={() => (editIcon = true)}>
+        <button class="ico-btn" title={t("Cambiar icono y color", "Change icon and colour")} aria-label={t("Cambiar icono y color", "Change icon and colour")} onclick={() => (editIcon = true)}>
           <ProfileIcon {p} size={40} />
           <span class="ico-edit"><Icon name="image" size={15} /></span>
         </button>
@@ -209,25 +210,25 @@
       <Readout {p} />
     </div>
     <div class="actions">
-      <button class="h-btn" title="Abrir carpeta del juego" aria-label="Abrir carpeta del juego" onclick={() => api.openGameDir(p.id)}><Icon name="folder" /></button>
+      <button class="h-btn" title={t("Abrir carpeta del juego", "Open game folder")} aria-label={t("Abrir carpeta del juego", "Open game folder")} onclick={() => api.openGameDir(p.id)}><Icon name="folder" /></button>
       {#if !p.installed && !busy}
-        <button class="h-btn" title="Descargar sin jugar" aria-label="Descargar sin jugar" onclick={() => store.install(p.id)}><Icon name="download" /></button>
+        <button class="h-btn" title={t("Descargar sin jugar", "Download without playing")} aria-label={t("Descargar sin jugar", "Download without playing")} onclick={() => store.install(p.id)}><Icon name="download" /></button>
       {/if}
-      {#if t.state === "running"}
-        <button class="h-btn danger on" title="Cerrar el juego" aria-label="Cerrar el juego" onclick={() => store.stop(p.id)}><Icon name="stop" /></button>
+      {#if task.state === "running"}
+        <button class="h-btn danger on" title={t("Cerrar el juego", "Close the game")} aria-label={t("Cerrar el juego", "Close the game")} onclick={() => store.stop(p.id)}><Icon name="stop" /></button>
       {:else}
-        <button class="h-primary" title="Jugar" aria-label="Jugar" disabled={busy} onclick={() => store.play(p.id)}><Icon name="play" size={20} /></button>
+        <button class="h-primary" title={t("Jugar", "Play")} aria-label={t("Jugar", "Play")} disabled={busy} onclick={() => store.play(p.id)}><Icon name="play" size={20} /></button>
       {/if}
     </div>
   </div>
 
   <div class="tabs">
-    <button class="h-tab" class:active={tab === "content"} onclick={() => (tab = "content")}>Contenido</button>
-    <button class="h-tab" class:active={tab === "logs"} onclick={() => (tab = "logs")}>Registro</button>
-    <button class="h-tab" class:active={tab === "settings"} onclick={() => (tab = "settings")}>Ajustes</button>
+    <button class="h-tab" class:active={tab === "content"} onclick={() => (tab = "content")}>{t("Contenido", "Content")}</button>
+    <button class="h-tab" class:active={tab === "logs"} onclick={() => (tab = "logs")}>{t("Registro", "Log")}</button>
+    <button class="h-tab" class:active={tab === "settings"} onclick={() => (tab = "settings")}>{t("Ajustes", "Settings")}</button>
     <div class="spacer"></div>
     {#if tab === "content"}
-      <button class="btn-txt" onclick={() => (store.view = { name: "explore", profileId: p.id, kind: contentKind })}><Icon name="plus" size={13} stroke={2} />Agregar contenido</button>
+      <button class="btn-txt" onclick={() => (store.view = { name: "explore", profileId: p.id, kind: contentKind })}><Icon name="plus" size={13} stroke={2} />{t("Agregar contenido", "Add content")}</button>
     {/if}
   </div>
 
@@ -236,7 +237,7 @@
       <ContentList {p} bind:kind={contentKind} />
     {:else if tab === "logs"}
       {#if logs.length === 0}
-        <p class="sub">Acá aparece lo que escribe Minecraft mientras corre. Todavía no hay nada.</p>
+        <p class="sub">{t("Acá aparece lo que escribe Minecraft mientras corre. Todavía no hay nada.", "What Minecraft writes while it runs shows up here. Nothing yet.")}</p>
       {:else}
         <div class="logs selectable" bind:this={logBox} onscroll={onScroll}>
           {#each logs as l, i (i)}<div class={lineClass(l)}>{l}</div>{/each}
@@ -245,25 +246,25 @@
     {:else}
       <div class="settings">
         <div class="h-settings-section">
-          <h3>Juego</h3>
+          <h3>{t("Juego", "Game")}</h3>
           <div class="h-settings-row">
-            <div><div class="rt">Versión</div><div class="sub">Quilt y Forge llegan después.</div></div>
+            <div><div class="rt">{t("Versión", "Version")}</div><div class="sub">{t("Quilt y Forge llegan después.", "Quilt and Forge come later.")}</div></div>
             <span class="src">{p.mcVersion} · {loaderLabel(p)}{p.loaderVersion ? ` ${p.loaderVersion}` : ""}</span>
           </div>
           <div class="h-settings-row">
-            <div><div class="rt">Usar la memoria general</div><div class="sub">La de Ajustes → Java y memoria{gs ? ` (${gb(gs.ramMb)})` : ""}. <button class="link" onclick={openGeneral}>Cambiarla</button></div></div>
-            <button class="h-toggle" role="switch" aria-checked={!!p.memGlobal} aria-label="Usar la memoria general" disabled={busy} onclick={() => setMemGlobal(!p.memGlobal)}></button>
+            <div><div class="rt">{t("Usar la memoria general", "Use the general memory")}</div><div class="sub">{t("La de Ajustes → Java y memoria", "The one in Settings → Java and memory")}{gs ? ` (${gb(gs.ramMb)})` : ""}. <button class="link" onclick={openGeneral}>{t("Cambiarla", "Change it")}</button></div></div>
+            <button class="h-toggle" role="switch" aria-checked={!!p.memGlobal} aria-label={t("Usar la memoria general", "Use the general memory")} disabled={busy} onclick={() => setMemGlobal(!p.memGlobal)}></button>
           </div>
           <div class="h-settings-row" class:inherited={p.memGlobal}>
-            <div><div class="rt">Memoria asignada</div><div class="sub">{p.memGlobal ? "Viene de los ajustes generales." : "Para Vanilla alcanzan 2–4 GB; con muchos mods, 6–8 GB."}</div></div>
+            <div><div class="rt">{t("Memoria asignada", "Allocated memory")}</div><div class="sub">{p.memGlobal ? t("Viene de los ajustes generales.", "Comes from the general settings.") : t("Para Vanilla alcanzan 2–4 GB; con muchos mods, 6–8 GB.", "2–4 GB is enough for Vanilla; with many mods, 6–8 GB.")}</div></div>
             <div class="ram">
               {#if p.memGlobal && gs}
                 <input class="h-slider" type="range" min={RAM_MIN} max={RAM_MAX} step={512} value={gs.ramMb} disabled
-                  style="--fill:{((gs.ramMb - RAM_MIN) / (RAM_MAX - RAM_MIN)) * 100}%" aria-label="Memoria general" />
+                  style="--fill:{((gs.ramMb - RAM_MIN) / (RAM_MAX - RAM_MIN)) * 100}%" aria-label={t("Memoria general", "General memory")} />
                 <span class="h-readout"><span>{gb(gs.ramMb)}</span></span>
               {:else}
                 <input class="h-slider" type="range" min={RAM_MIN} max={RAM_MAX} step={512} bind:value={ram}
-                  style="--fill:{((ram - RAM_MIN) / (RAM_MAX - RAM_MIN)) * 100}%" onchange={saveRam} aria-label="Memoria asignada" />
+                  style="--fill:{((ram - RAM_MIN) / (RAM_MAX - RAM_MIN)) * 100}%" onchange={saveRam} aria-label={t("Memoria asignada", "Allocated memory")} />
                 <span class="h-readout"><span class="hot">{gb(ram)}</span></span>
               {/if}
             </div>
@@ -272,24 +273,24 @@
         <div class="h-settings-section">
           <h3>Java</h3>
           <div class="h-settings-row">
-            <div><div class="rt">Usar el Java general</div><div class="sub">Distribución, arranque y argumentos de Ajustes → Java y memoria. La versión es la que pide Minecraft {p.mcVersion}. <button class="link" onclick={openGeneral}>Cambiarlo</button></div></div>
-            <button class="h-toggle" role="switch" aria-checked={!!p.javaGlobal} aria-label="Usar el Java general" disabled={busy} onclick={() => setJavaGlobal(!p.javaGlobal)}></button>
+            <div><div class="rt">{t("Usar el Java general", "Use the general Java")}</div><div class="sub">{t(`Distribución, arranque y argumentos de Ajustes → Java y memoria. La versión es la que pide Minecraft ${p.mcVersion}.`, `Distribution, launch preset and arguments from Settings → Java and memory. The version is the one Minecraft ${p.mcVersion} asks for.`)} <button class="link" onclick={openGeneral}>{t("Cambiarlo", "Change it")}</button></div></div>
+            <button class="h-toggle" role="switch" aria-checked={!!p.javaGlobal} aria-label={t("Usar el Java general", "Use the general Java")} disabled={busy} onclick={() => setJavaGlobal(!p.javaGlobal)}></button>
           </div>
           {#if p.javaGlobal && gs}
             <div class="h-settings-row inherited">
-              <div><div class="rt">Distribución</div><div class="sub">Viene de los ajustes generales.</div></div>
+              <div><div class="rt">{t("Distribución", "Distribution")}</div><div class="sub">{t("Viene de los ajustes generales.", "Comes from the general settings.")}</div></div>
               <span class="src">{SOURCE_INFO[gs.javaSource].label}</span>
             </div>
             <div class="h-settings-row inherited">
-              <div><div class="rt">Arranque</div><div class="sub">Viene de los ajustes generales.</div></div>
-              <span class="src">{PRESETS.find(([k]) => k === gs.javaPreset)?.[1]}{gs.javaArgs ? ` · ${gs.javaArgs}` : ""}</span>
+              <div><div class="rt">{t("Arranque", "Launch preset")}</div><div class="sub">{t("Viene de los ajustes generales.", "Comes from the general settings.")}</div></div>
+              <span class="src">{presets().find(([k]) => k === gs.javaPreset)?.[1]}{gs.javaArgs ? ` · ${gs.javaArgs}` : ""}</span>
             </div>
           {:else}
           <div class="h-settings-row top">
-            <div><div class="rt">Distribución</div><div class="sub">Qué Java corre el juego. {jopts ? `Minecraft ${p.mcVersion} pide Java ${jopts.required}.` : ""}</div></div>
+            <div><div class="rt">{t("Distribución", "Distribution")}</div><div class="sub">{t("Qué Java corre el juego.", "Which Java runs the game.")} {jopts ? t(`Minecraft ${p.mcVersion} pide Java ${jopts.required}.`, `Minecraft ${p.mcVersion} asks for Java ${jopts.required}.`) : ""}</div></div>
             <div class="jcol">
               <div class="h-select jsel">
-                <button class="h-select-btn" class:open={srcMenu} disabled={busy} onclick={() => (srcMenu = !srcMenu)} aria-label="Distribución de Java">
+                <button class="h-select-btn" class:open={srcMenu} disabled={busy} onclick={() => (srcMenu = !srcMenu)} aria-label={t("Distribución de Java", "Java distribution")}>
                   <span>{SOURCE_INFO[source].label}</span><span class="h-select-chev"><Icon name="chev" size={12} /></span>
                 </button>
                 {#if srcMenu}
@@ -308,7 +309,7 @@
           </div>
           {#if source !== "mojang" && source !== "path"}
             <div class="h-settings-row top">
-              <div><div class="rt">Versión</div><div class="sub">Automática = la que pide Minecraft. Más vieja no se puede.</div></div>
+              <div><div class="rt">{t("Versión", "Version")}</div><div class="sub">{t("Automática = la que pide Minecraft. Más vieja no se puede.", "Auto = the one Minecraft asks for. Older is not allowed.")}</div></div>
               <div class="jcol">
                 {#if !jopts}
                   <p class="sub jdesc">{jerr ?? "Cargando…"}</p>
@@ -317,18 +318,18 @@
                     <button class="h-segment-btn" class:active={major === null} disabled={busy} onclick={() => saveMajor(0)}>Auto · {jopts.required}</button>
                     {#each srcMajors as m (m.major)}
                       <button class="h-segment-btn" class:active={major === m.major} disabled={busy || m.major < jopts.required}
-                        title={m.major < jopts.required ? `Minecraft ${p.mcVersion} necesita Java ${jopts.required} o más nuevo` : ""} onclick={() => saveMajor(m.major)}>{m.major}</button>
+                        title={m.major < jopts.required ? t(`Minecraft ${p.mcVersion} necesita Java ${jopts.required} o más nuevo`, `Minecraft ${p.mcVersion} needs Java ${jopts.required} or newer`) : ""} onclick={() => saveMajor(m.major)}>{m.major}</button>
                     {/each}
                   </div>
                   <p class="sub jdesc">
                     {#if effMajor !== null && !srcMajors.some((m) => m.major === effMajor)}
-                      <span class="jwarn">{SOURCE_INFO[source].label} no publica Java {effMajor}: elegí otra versión o distribución.</span>
+                      <span class="jwarn">{t(`${SOURCE_INFO[source].label} no publica Java ${effMajor}: elegí otra versión o distribución.`, `${SOURCE_INFO[source].label} doesn't publish Java ${effMajor}: pick another version or distribution.`)}</span>
                     {:else if effDownloaded}
-                      Bajado: Java {effDownloaded}.
+                      {t("Bajado", "Downloaded")}: Java {effDownloaded}.
                     {:else}
-                      Se baja la primera vez que juegues ({source === "graalvm" ? "~300 MB" : "~50 MB"}).
+                      {t("Se baja la primera vez que juegues", "Downloads the first time you play")} ({source === "graalvm" ? "~300 MB" : "~50 MB"}).
                     {/if}
-                    {#if jopts.required === 8 && effMajor !== null && effMajor > 8}<span class="jwarn"> Las versiones anteriores a 1.17 suelen fallar con Java más nuevo que 8.</span>{/if}
+                    {#if jopts.required === 8 && effMajor !== null && effMajor > 8}<span class="jwarn"> {t("Las versiones anteriores a 1.17 suelen fallar con Java más nuevo que 8.", "Versions before 1.17 often fail with Java newer than 8.")}</span>{/if}
                   </p>
                 {/if}
               </div>
@@ -336,16 +337,16 @@
           {/if}
           {#if source === "path"}
             <div class="h-settings-row top">
-              <div><div class="rt">Java de la PC</div><div class="sub">Los que encontró Quark, o pegá la ruta a un <code>java.exe</code>.</div></div>
+              <div><div class="rt">{t("Java de la PC", "Java on this PC")}</div><div class="sub">{t("Los que encontró Quark, o pegá la ruta a un", "The ones Quark found, or paste the path to a")} <code>java.exe</code>.</div></div>
               <div class="jcol">
                 {#if !jopts}
-                  <p class="sub jdesc">{jerr ?? "Buscando Javas instalados…"}</p>
+                  <p class="sub jdesc">{jerr ?? t("Buscando Javas instalados…", "Looking for installed Javas…")}</p>
                 {:else}
                   {#if jopts.detected.length}
                     <div class="found">
                       {#each jopts.detected as f (f.path)}
                         {@const low = f.major < jopts.required}
-                        <button class="fopt" class:active={p.javaPath === f.path} disabled={busy || low} title={low ? `Minecraft ${p.mcVersion} necesita Java ${jopts.required} o más nuevo` : f.path} onclick={() => savePath(f.path)}>
+                        <button class="fopt" class:active={p.javaPath === f.path} disabled={busy || low} title={low ? t(`Minecraft ${p.mcVersion} necesita Java ${jopts.required} o más nuevo`, `Minecraft ${p.mcVersion} needs Java ${jopts.required} or newer`) : f.path} onclick={() => savePath(f.path)}>
                           <span class="fmaj">{f.major}</span>
                           <span class="jl"><b>{f.vendor}</b><span class="sub fpath">{f.version} · {f.path}</span></span>
                           {#if p.javaPath === f.path}<Icon name="check" size={13} />{/if}
@@ -353,23 +354,23 @@
                       {/each}
                     </div>
                   {:else}
-                    <p class="sub jdesc">No se encontró ningún Java instalado.</p>
+                    <p class="sub jdesc">{t("No se encontró ningún Java instalado.", "No installed Java was found.")}</p>
                   {/if}
                   <div class="prow">
                     <input class="h-input mono" placeholder="C:\…\bin\java.exe" spellcheck="false" bind:value={pathInput} disabled={busy}
-                      onkeydown={(e) => e.key === "Enter" && savePath(pathInput)} aria-label="Ruta a java.exe" />
-                    <button class="btn-txt" disabled={busy || !pathInput.trim()} onclick={() => savePath(pathInput)}>Usar</button>
+                      onkeydown={(e) => e.key === "Enter" && savePath(pathInput)} aria-label={t("Ruta a java.exe", "Path to java.exe")} />
+                    <button class="btn-txt" disabled={busy || !pathInput.trim()} onclick={() => savePath(pathInput)}>{t("Usar", "Use")}</button>
                   </div>
-                  {#if pathError}<p class="sub jerr">{pathError}</p>{:else if !p.javaPath}<p class="sub jdesc"><span class="jwarn">Elegí uno para poder jugar.</span></p>{/if}
+                  {#if pathError}<p class="sub jerr">{pathError}</p>{:else if !p.javaPath}<p class="sub jdesc"><span class="jwarn">{t("Elegí uno para poder jugar.", "Pick one to be able to play.")}</span></p>{/if}
                 {/if}
               </div>
             </div>
           {/if}
           <div class="h-settings-row top">
-            <div><div class="rt">Arranque</div><div class="sub">Cómo maneja Java la memoria. Los tres andan en cualquier PC.</div></div>
+            <div><div class="rt">{t("Arranque", "Launch preset")}</div><div class="sub">{t("Cómo maneja Java la memoria. Los tres andan en cualquier PC.", "How Java handles memory. All three work on any PC.")}</div></div>
             <div class="jcol">
               <div class="h-segment">
-                {#each PRESETS as [key, label] (key)}
+                {#each presets() as [key, label] (key)}
                   <button class="h-segment-btn" class:active={preset === key} disabled={busy} onclick={() => savePreset(key)}>{label}</button>
                 {/each}
               </div>
@@ -377,24 +378,24 @@
             </div>
           </div>
           <div class="h-settings-row top">
-            <div><div class="rt">Argumentos propios</div><div class="sub">Se suman después del arranque y lo pisan. Si elegís otro recolector (<code>-XX:+UseZGC</code>), Quark saca el suyo.</div></div>
+            <div><div class="rt">{t("Argumentos propios", "Custom arguments")}</div><div class="sub">{t("Se suman después del arranque y lo pisan. Si elegís otro recolector", "Added after the launch preset and override it. If you pick another garbage collector")} (<code>-XX:+UseZGC</code>), {t("Quark saca el suyo.", "Quark drops its own.")}</div></div>
             <div class="jcol">
               <input class="h-input mono" class:bad={argsError} placeholder="-XX:+UseStringDeduplication" spellcheck="false" disabled={busy}
-                bind:value={args} onblur={saveArgs} onkeydown={(e) => e.key === "Enter" && saveArgs()} aria-label="Argumentos de Java propios" />
-              {#if argsError}<p class="sub jerr">{argsError}</p>{:else if busy}<p class="sub jdesc">Se aplican la próxima vez que abras el juego.</p>{/if}
+                bind:value={args} onblur={saveArgs} onkeydown={(e) => e.key === "Enter" && saveArgs()} aria-label={t("Argumentos de Java propios", "Custom Java arguments")} />
+              {#if argsError}<p class="sub jerr">{argsError}</p>{:else if busy}<p class="sub jdesc">{t("Se aplican la próxima vez que abras el juego.", "They apply the next time you open the game.")}</p>{/if}
             </div>
           </div>
           {/if}
         </div>
         <div class="h-settings-section">
-          <h3>Perfil</h3>
+          <h3>{t("Perfil", "Profile")}</h3>
           <div class="h-settings-row">
-            <div><div class="rt">Icono y color</div><div class="sub">Una textura de Minecraft, una imagen tuya o la inicial del nombre.</div></div>
-            <button class="btn-txt" onclick={() => (editIcon = true)}><ProfileIcon {p} size={20} radius={5} />Cambiar</button>
+            <div><div class="rt">{t("Icono y color", "Icon and colour")}</div><div class="sub">{t("Una textura de Minecraft, una imagen tuya o la inicial del nombre.", "A Minecraft texture, an image of yours or the name's initial.")}</div></div>
+            <button class="btn-txt" onclick={() => (editIcon = true)}><ProfileIcon {p} size={20} radius={5} />{t("Cambiar", "Change")}</button>
           </div>
           <div class="h-settings-row">
-            <div><div class="rt">Borrar perfil</div><div class="sub">Se borran sus mundos y opciones. Las versiones y los assets descargados quedan para otros perfiles.</div></div>
-            <button class="btn-txt danger" disabled={busy} onclick={() => (confirmDelete = true)}><Icon name="trash" size={13} />Borrar</button>
+            <div><div class="rt">{t("Borrar perfil", "Delete profile")}</div><div class="sub">{t("Se borran sus mundos y opciones. Las versiones y los assets descargados quedan para otros perfiles.", "Its worlds and options are deleted. Downloaded versions and assets stay for other profiles.")}</div></div>
+            <button class="btn-txt danger" disabled={busy} onclick={() => (confirmDelete = true)}><Icon name="trash" size={13} />{t("Borrar", "Delete")}</button>
           </div>
         </div>
       </div>
@@ -409,13 +410,13 @@
 {#if confirmDelete}
   <div class="h-modal-back" role="presentation" onclick={(e) => e.target === e.currentTarget && (confirmDelete = false)}>
     <div class="h-modal confirm" role="dialog" aria-modal="true" aria-labelledby="cdel">
-      <span class="h-tag">CONFIRMAR</span>
-      <h2 id="cdel">¿Borrar «{p.name}»?</h2>
-      <p class="sub">Se borra la carpeta del perfil con todos sus mundos. No se puede deshacer.</p>
+      <span class="h-tag">{t("CONFIRMAR", "CONFIRM")}</span>
+      <h2 id="cdel">{t(`¿Borrar «${p.name}»?`, `Delete “${p.name}”?`)}</h2>
+      <p class="sub">{t("Se borra la carpeta del perfil con todos sus mundos. No se puede deshacer.", "The profile folder is deleted with all its worlds. This can't be undone.")}</p>
       <div class="m-actions">
         <!-- svelte-ignore a11y_autofocus -->
-        <button class="btn-txt" autofocus onclick={() => (confirmDelete = false)}>Cancelar</button>
-        <button class="btn-txt danger-fill" onclick={doDelete}>Borrar perfil</button>
+        <button class="btn-txt" autofocus onclick={() => (confirmDelete = false)}>{t("Cancelar", "Cancel")}</button>
+        <button class="btn-txt danger-fill" onclick={doDelete}>{t("Borrar perfil", "Delete profile")}</button>
       </div>
     </div>
   </div>
