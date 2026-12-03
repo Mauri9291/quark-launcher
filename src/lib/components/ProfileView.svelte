@@ -14,6 +14,13 @@
   let { p }: { p: Profile } = $props();
 
   let tab = $state<"content" | "logs" | "settings">(untrack(() => store.profileTab));
+  // Un pedido de pestaña con este perfil ya abierto (por ejemplo, el registro tras un error).
+  $effect(() => {
+    void store.profileTabSeq;
+    untrack(() => {
+      if (store.view.name === "profile" && store.view.id === p.id) tab = store.profileTab;
+    });
+  });
   let confirmDelete = $state(false);
   let editIcon = $state(false);
   let ram = $state(4096);

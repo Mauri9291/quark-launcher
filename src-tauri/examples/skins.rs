@@ -34,7 +34,7 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("Guardado como aspecto nuevo: «{}»", a.name);
     }
     let all = skins::list(root, &acc.id);
-    let used = skins::matching(&all, &r.skin_sha1, &r.variant, r.cape_id.as_deref()).map(|a| a.id.clone());
+    let used = skins::in_use(root, &acc.id, &all, &r).map(|a| a.id.clone());
     for a in &all {
         eprintln!("  Aspecto {} «{}» · {} · capa {:?}{}", a.id, a.name, a.variant, a.cape_id, if used.as_deref() == Some(&a.id) { " · EN USO" } else { "" });
     }

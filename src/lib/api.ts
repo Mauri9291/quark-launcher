@@ -406,7 +406,7 @@ export const api = {
   openUrl: async (url: string) => (await b).invoke<void>("open_url", { url }),
   listScreenshots: async (profileId: string) => (await b).invoke<Shot[]>("list_screenshots", { profileId }),
   openScreenshotsDir: async (profileId: string) => (await b).invoke<void>("open_screenshots_dir", { profileId }),
-  on: async <T>(name: "install-progress" | "game-state" | "game-log" | "auth-step" | "open-log", cb: (p: T) => void) =>
+  on: async <T>(name: "install-progress" | "game-state" | "game-log" | "auth-step" | "open-log" | "accounts-changed", cb: (p: T) => void) =>
     (await b).listen<T>(name, cb),
 };
 

@@ -223,16 +223,10 @@ pub struct MsTokens {
 }
 
 /// Pide un access token nuevo con el refresh guardado de la cuenta `id` (Microsoft lo rota en
-/// cada uso: se guarda el nuevo). Si la cuenta viene de antes de las cuentas múltiples, primero
-/// pasa la entrada vieja del Administrador de credenciales a la de `id`.
+/// cada uso: se guarda el nuevo).
 pub async fn refresh_microsoft(client: &reqwest::Client, id: &str) -> Result<String> {
-    let refresh = match accounts::load_refresh(id)? {
-        Some(t) => t,
-        None => {
-            accounts::migrate_keyring(id)?;
-            accounts::load_refresh(id)?.ok_or_else(|| anyhow!("Iniciá sesión con tu cuenta de Microsoft"))?
-        }
-    };
+    // (La entrada de antes de las cuentas múltiples se migra al cargar accounts.json.)
+    let refresh = accounts::load_refresh(id)?.ok_or_else(|| anyhow!("Iniciá sesión con tu cuenta de Microsoft"))?;
     let tokens = ms_token(
         client,
         &[("client_id", CLIENT_ID), ("grant_type", "refresh_token"), ("refresh_token", &refresh), ("scope", SCOPE)],

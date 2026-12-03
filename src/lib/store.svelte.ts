@@ -34,6 +34,8 @@ class Store {
   settings = $state<Settings | null>(null);
   /** Pestaña con la que se abre la vista de un perfil (por ejemplo, el registro tras un error). */
   profileTab = $state<"content" | "logs" | "settings">("content");
+  /** Sube con cada pedido de pestaña: la vista del perfil cambia aunque ya esté abierta. */
+  profileTabSeq = $state(0);
   /** Animaciones reducidas: por el ajuste de Quark o por el de Windows. */
   get reduceMotion(): boolean {
     return !!this.settings?.reduceMotion || (typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -102,6 +104,11 @@ class Store {
     });
     // El juego se cerró con error y el ajuste lo pide: abrir su registro.
     api.on<string>("open-log", (id) => this.open(id, "logs"));
+    // Las cuentas cambiaron en el backend (renovación al lanzar o en Tu personaje: id nuevo, skin…).
+    api.on<AccountsView>("accounts-changed", (v) => {
+      this.accounts = v;
+      if (!v.accounts.length && this.view.name !== "settings") this.view = { name: "player" };
+    });
     api.on<AuthStep>("auth-step", (s) => {
       if (this.login) this.login.steps[s.step] = s.state;
     });
@@ -206,6 +213,7 @@ class Store {
 
   open(id: string, tab: "content" | "logs" | "settings" = "content") {
     this.profileTab = tab;
+    this.profileTabSeq++;
     this.view = { name: "profile", id };
   }
 

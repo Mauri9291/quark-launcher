@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from "$lib/i18n.svelte";
+  import { i18n, t } from "$lib/i18n.svelte";
   // Ajustes generales de Quark (la ruedita del riel). Secciones a la izquierda, planas (§12).
   import Icon from "./Icon.svelte";
   import { api, type JavaSource, type JavaPreset, type StorageUsage } from "$lib/api";
@@ -62,7 +62,8 @@
     api.storageUsage().then((u) => (usage = u)).catch((e) => (usageError = String(e)));
   }
   const total = $derived(usage ? usage.instances + usage.libraries + usage.assets + usage.runtimes + usage.caches : 0);
-  const size = (b: number) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1).replace(".", ",")} GB` : `${mb(b).replace(".", ",")} MB`);
+  const dec = (s: string) => (i18n.lang === "en" ? s : s.replace(".", ","));
+  const size = (b: number) => (b >= 1073741824 ? `${dec((b / 1073741824).toFixed(1))} GB` : `${dec(mb(b))} MB`);
   async function clearCache() {
     clearing = true;
     try {

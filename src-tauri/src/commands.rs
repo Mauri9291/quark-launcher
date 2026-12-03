@@ -186,7 +186,7 @@ pub fn settings_set(state: State<AppState>, patch: serde_json::Value) -> Res<cra
         }
         cur[k] = v.clone();
     }
-    let mut s: Settings = serde_json::from_value(cur).map_err(|e| format!("Ajustes inválidos: {e}"))?;
+    let mut s: Settings = serde_json::from_value(cur).map_err(|e| loc(format!("Ajustes inválidos: {e}")))?;
     s.ram_mb = s.ram_mb.clamp(1024, 32768);
     if !crate::mc::jdks::SOURCES.contains(&s.java_source.as_str()) {
         return Err(loc(format!("Origen de Java desconocido: {}", s.java_source)));
@@ -286,7 +286,7 @@ pub fn set_profile_icon(state: State<AppState>, id: String, icon: Option<String>
 #[tauri::command]
 pub async fn upload_profile_icon(state: State<'_, AppState>, id: String, data: String) -> Res<profiles::Profile> {
     use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "Imagen dañada".to_string())?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| loc("Imagen dañada".to_string()))?;
     if bytes.len() > 20 * 1024 * 1024 {
         return Err(loc("La imagen pesa más de 20 MB".into()));
     }
@@ -475,6 +475,9 @@ async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<St
         let s = state.settings.lock().unwrap();
         (s.on_launch.clone(), s.open_log_on_crash)
     };
+    // Con otra instalación o juego en curso, "cerrarse" lo cortaría: se minimiza en su lugar.
+    let others = state.busy.lock().unwrap().iter().any(|b| b != id) || state.running.lock().unwrap().keys().any(|k| k != id);
+    let on_launch = launch_behaviour(&on_launch, others).to_string();
 
     // "Cerrarse": el juego arranca suelto (sin registro ni tiempo jugado) y Quark se cierra.
     if on_launch == "close" {
@@ -627,6 +630,11 @@ pub fn open_data_dir(state: State<AppState>) -> Res<()> {
     open::that_detached(&state.paths.root).map_err(|e| e.to_string())
 }
 
+/// Qué hace Quark al abrir el juego, según el ajuste y si hay otra cosa en curso.
+fn launch_behaviour(setting: &str, others_busy: bool) -> &str {
+    if setting == "close" && others_busy { "minimize" } else { setting }
+}
+
 /// Id del mod que rompió el arranque, si la línea del registro lo dice:
 /// "Mixin apply for mod particlerain failed…" o "…provided by 'c2me' at…".
 fn broken_mod_in(line: &str) -> Option<String> {
@@ -642,6 +650,15 @@ fn broken_mod_in(line: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cerrarse_no_corta_otra_cosa() {
+        use super::launch_behaviour;
+        assert_eq!(launch_behaviour("close", false), "close");
+        assert_eq!(launch_behaviour("close", true), "minimize");
+        assert_eq!(launch_behaviour("stay", true), "stay");
+        assert_eq!(launch_behaviour("minimize", false), "minimize");
+    }
+
     #[test]
     fn mod_roto_en_el_registro() {
         use super::broken_mod_in;
@@ -683,29 +700,57 @@ fn view_of(f: &accounts::AccountsFile) -> AccountsView {
 
 /// Guarda una cuenta recién consultada (agrega o actualiza, la deja activa). Si cambió de id
 /// (XUID → UUID al aprobar Mojang), mueve su refresh, su carpeta y su sesión en memoria.
-async fn store_account(state: &AppState, acc: Account, refresh: Option<&str>, sess: Option<auth::McSession>) -> anyhow::Result<AccountsView> {
+async fn store_account(state: &AppState, acc: Account, refresh: Option<&str>, sess: Option<auth::McSession>, mode: Store<'_>) -> anyhow::Result<AccountsView> {
     let root = &state.paths.root;
+    // Una sola escritura de accounts.json a la vez (login, renovación, cambiar, cerrar sesión).
+    let _guard = state.accounts_lock.lock().await;
     let mut f = accounts::load(root);
     let id = accounts::final_id(&acc);
-    if let Some((old, new)) = accounts::upsert(&mut f, acc) {
-        accounts::rename_refresh(&old, &new)?;
-        accounts::rename_dir(root, &old, &new);
-        state.session.lock().await.remove(&old);
+    if let Store::Refresh(was) = mode {
+        // Se cerró la sesión (o se borró) mientras se renovaba: no revivirla, y que no quede el
+        // refresh que Microsoft acaba de rotar.
+        if !f.accounts.iter().any(|a| a.id == was || a.xuid == acc.xuid) {
+            let _ = accounts::delete_refresh(was);
+            let _ = accounts::delete_refresh(&id);
+            state.session.lock().await.remove(was);
+            anyhow::bail!("No existe esa cuenta");
+        }
+    }
+    let renamed = accounts::upsert(&mut f, acc, matches!(mode, Store::Login));
+    // upsert puede conservar el UUID conocido: el id final es el que quedó guardado.
+    let id = f.accounts.iter().find(|a| a.id == id || renamed.as_ref().is_some_and(|(_, n)| *n == a.id)).map(|a| a.id.clone()).unwrap_or(id);
+    if let Some((old, new)) = &renamed {
+        accounts::rename_refresh(old, new)?;
+        accounts::rename_dir(root, old, new);
+        state.session.lock().await.remove(old);
     }
     if let Some(r) = refresh {
         accounts::save_refresh(&id, r)?;
     }
     accounts::save(root, &f)?;
-    let mut sessions = state.session.lock().await;
-    match sess {
-        Some(s) => {
-            sessions.insert(id, s);
-        }
-        None => {
-            sessions.remove(&id);
+    {
+        let mut sessions = state.session.lock().await;
+        match sess {
+            Some(s) => {
+                sessions.insert(id, s);
+            }
+            None => {
+                sessions.remove(&id);
+            }
         }
     }
-    Ok(view_of(&f))
+    let view = view_of(&f);
+    // La UI se entera aunque el cambio venga de un lanzamiento o de Tu personaje (id nuevo, etc.).
+    let _ = state.handle.emit("accounts-changed", &view);
+    Ok(view)
+}
+
+#[derive(Clone, Copy)]
+enum Store<'a> {
+    /// Login nuevo: agrega y deja activa.
+    Login,
+    /// Renovación de una cuenta guardada (`id`): solo si sigue existiendo; no cambia la activa.
+    Refresh(&'a str),
 }
 
 /// Cuenta y token de Minecraft vigente para `id`. Renueva con el refresh guardado si el token
@@ -724,11 +769,11 @@ pub(crate) async fn session_for(state: &AppState, id: &str) -> anyhow::Result<(A
     let (acc, sess) = auth::chain(&state.http, &ms, &|_| {}).await?;
     let name = acc.gamertag.clone();
     let status = acc.status.clone();
-    let new_id = accounts::final_id(&acc);
-    store_account(state, acc, None, sess.clone()).await?;
+    let xuid = acc.xuid.clone();
+    store_account(state, acc, None, sess.clone(), Store::Refresh(id)).await?;
     match (status, sess) {
         (AccountStatus::Ready, Some(s)) => {
-            let acc = accounts::load(&state.paths.root).accounts.into_iter().find(|a| a.id == new_id).ok_or_else(|| anyhow::anyhow!("No existe esa cuenta"))?;
+            let acc = accounts::load(&state.paths.root).accounts.into_iter().find(|a| a.xuid == xuid).ok_or_else(|| anyhow::anyhow!("No existe esa cuenta"))?;
             Ok((acc, s))
         }
         (AccountStatus::NoGame, _) => anyhow::bail!("La cuenta {name} no tiene Minecraft: Java Edition"),
@@ -783,7 +828,7 @@ async fn aspects_view(state: &AppState, account_id: &str) -> AspectsView {
             let _ = crate::skins::import_unknown(root, account_id, &r);
             set_skin_url(state, account_id, &r.skin_url);
             let aspects = crate::skins::list(root, account_id);
-            let in_use = crate::skins::matching(&aspects, &r.skin_sha1, &r.variant, r.cape_id.as_deref()).map(|a| a.id.clone());
+            let in_use = crate::skins::in_use(root, account_id, &aspects, &r).map(|a| a.id.clone());
             AspectsView { aspects, in_use, capes: r.capes, online: true, error: None }
         }
         Err(e) => AspectsView {
@@ -801,11 +846,11 @@ fn decode_png(data: &str) -> Result<Vec<u8>, String> {
     if data.len() > 400 * 1024 {
         return Err(loc("La skin pesa más de 256 KB: no parece una skin de Minecraft".into()));
     }
-    base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "Imagen dañada".to_string())
+    base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| loc("Imagen dañada".to_string()))
 }
 
 fn known_account(state: &AppState, id: &str) -> Res<()> {
-    if accounts::load(&state.paths.root).accounts.iter().any(|a| a.id == id) {
+    if accounts::valid_id(id) && accounts::load(&state.paths.root).accounts.iter().any(|a| a.id == id) {
         Ok(())
     } else {
         Err(loc("No existe esa cuenta".into()))
@@ -889,7 +934,7 @@ pub async fn account_login(app: AppHandle, state: State<'_, AppState>) -> Res<Ac
     let result = async {
         let ms = auth::login_microsoft(&state.http, rx, &on_step).await?;
         let (acc, sess) = auth::chain(&state.http, &ms.access, &on_step).await?;
-        store_account(&state, acc, ms.refresh.as_deref(), sess).await
+        store_account(&state, acc, ms.refresh.as_deref(), sess, Store::Login).await
     }
     .await;
     state.login_cancel.lock().unwrap().take();
@@ -905,7 +950,8 @@ pub fn account_cancel(state: State<AppState>) {
 
 /// Pasa a jugar con otra cuenta. No afecta a un juego que ya está abierto.
 #[tauri::command]
-pub fn account_switch(state: State<AppState>, id: String) -> Res<AccountsView> {
+pub async fn account_switch(state: State<'_, AppState>, id: String) -> Res<AccountsView> {
+    let _guard = state.accounts_lock.lock().await;
     let mut f = accounts::load(&state.paths.root);
     if !f.accounts.iter().any(|a| a.id == id) {
         return Err(loc("No existe esa cuenta".into()));
@@ -918,21 +964,12 @@ pub fn account_switch(state: State<AppState>, id: String) -> Res<AccountsView> {
 /// Vuelve a consultar Xbox y Minecraft con la sesión guardada (por ejemplo, para ver si Mojang ya aprobó).
 #[tauri::command]
 pub async fn account_refresh(state: State<'_, AppState>, id: String) -> Res<AccountsView> {
-    let root = &state.paths.root;
-    let prev = accounts::load(root).active;
+    if !accounts::valid_id(&id) {
+        return Err(loc("No existe esa cuenta".into()));
+    }
     let ms = auth::refresh_microsoft(&state.http, &id).await.map_err(err)?;
     let (acc, sess) = auth::chain(&state.http, &ms, &|_| {}).await.map_err(err)?;
-    let mut view = store_account(&state, acc, None, sess).await.map_err(err)?;
-    // Consultar no cambia cuál es la activa.
-    if let Some(p) = prev.filter(|p| *p != id) {
-        let mut f = accounts::load(root);
-        if f.accounts.iter().any(|a| a.id == p) {
-            f.active = Some(p);
-            accounts::save(root, &f).map_err(err)?;
-            view = view_of(&f);
-        }
-    }
-    Ok(view)
+    store_account(&state, acc, None, sess, Store::Refresh(&id)).await.map_err(err)
 }
 
 /// Cierra la sesión de una cuenta: la saca de la lista y borra su refresh, su sesión en memoria
@@ -940,8 +977,15 @@ pub async fn account_refresh(state: State<'_, AppState>, id: String) -> Res<Acco
 #[tauri::command]
 pub async fn account_logout(state: State<'_, AppState>, id: String) -> Res<AccountsView> {
     let root = &state.paths.root;
+    // El id se usa como carpeta: nada de vacíos ni "..".
+    if !accounts::valid_id(&id) {
+        return Err(loc("No existe esa cuenta".into()));
+    }
+    let _guard = state.accounts_lock.lock().await;
     state.session.lock().await.remove(&id);
     accounts::delete_refresh(&id).map_err(err)?;
+    // Si quedó la entrada de antes de las cuentas múltiples, también se va.
+    accounts::delete_legacy_refresh();
     let mut f = accounts::load(root);
     accounts::remove(&mut f, &id);
     accounts::save(root, &f).map_err(err)?;

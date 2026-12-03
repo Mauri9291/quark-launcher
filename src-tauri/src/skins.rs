@@ -50,6 +50,8 @@ pub struct Cape {
 pub struct RemoteState {
     pub skin_url: String,
     pub skin_sha1: String,
+    /// Huella de los píxeles (ver `pixel_hash`).
+    pub skin_pixels: String,
     pub skin_png: Vec<u8>,
     pub variant: String,
     pub cape_id: Option<String>,
@@ -224,16 +226,51 @@ pub fn delete(root: &Path, acc: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// El aspecto que coincide con lo que está puesto (misma skin, modelo y capa).
-pub fn matching<'a>(all: &'a [Aspect], skin_sha1: &str, variant: &str, cape_id: Option<&str>) -> Option<&'a Aspect> {
-    all.iter().find(|a| a.skin == skin_sha1 && a.variant == variant && a.cape_id.as_deref() == cape_id)
+/// Huella de los píxeles de una skin. Mojang re-codifica el PNG que se sube (otros bytes, mismos
+/// píxeles), así que la skin puesta se reconoce por píxeles y no por el SHA-1 del archivo.
+/// Los píxeles transparentes cuentan todos iguales (el color de un píxel invisible no importa) y
+/// de una skin vieja 64×32 se compara la mitad de arriba (Mojang la puede devolver en 64×64).
+pub fn pixel_hash(png: &[u8]) -> Result<String> {
+    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|_| anyhow!("El PNG está dañado"))?.to_rgba8();
+    let (w, h) = (img.width(), img.height().min(32));
+    let mut buf = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let p = img.get_pixel(x, y).0;
+            buf.extend_from_slice(if p[3] == 0 { &[0, 0, 0, 0] } else { &p });
+        }
+    }
+    // La parte de abajo de las 64×64 (brazo y pierna izquierdos, capas) también cuenta, si está.
+    if img.height() >= 64 {
+        for y in 32..64 {
+            for x in 0..w {
+                let p = img.get_pixel(x, y).0;
+                buf.extend_from_slice(if p[3] == 0 { &[0, 0, 0, 0] } else { &p });
+            }
+        }
+    }
+    Ok(sha1_hex(&buf))
+}
+
+fn aspect_pixels(root: &Path, acc: &str, a: &Aspect) -> Option<String> {
+    let path = skin_path(root, acc, safe(&a.skin).ok()?);
+    pixel_hash(&std::fs::read(path).ok()?).ok()
+}
+
+/// El aspecto que coincide con lo que está puesto (mismos píxeles, modelo y capa).
+pub fn in_use<'a>(root: &Path, acc: &str, all: &'a [Aspect], remote: &RemoteState) -> Option<&'a Aspect> {
+    all.iter().find(|a| {
+        a.variant == remote.variant
+            && a.cape_id == remote.cape_id
+            && (a.skin == remote.skin_sha1 || aspect_pixels(root, acc, a).as_deref() == Some(remote.skin_pixels.as_str()))
+    })
 }
 
 /// Si lo que está puesto no es ningún aspecto guardado, lo guarda como "Actual" ("Actual 2"…),
 /// así nunca se pierde la skin puesta (aunque se haya cambiado desde otro launcher o la web).
 pub fn import_unknown(root: &Path, acc: &str, remote: &RemoteState) -> Result<Option<Aspect>> {
     let all = list(root, acc);
-    if matching(&all, &remote.skin_sha1, &remote.variant, remote.cape_id.as_deref()).is_some() {
+    if in_use(root, acc, &all, remote).is_some() {
         return Ok(None);
     }
     let mut name = "Actual".to_string();
@@ -319,6 +356,7 @@ async fn parse_profile(client: &reqwest::Client, p: &Value, root: &Path, acc: &s
     Ok(RemoteState {
         skin_url: active["url"].as_str().unwrap_or_default().replacen("http://", "https://", 1),
         skin_sha1: sha1_hex(&skin_png),
+        skin_pixels: pixel_hash(&skin_png).unwrap_or_default(),
         skin_png,
         variant: active["variant"].as_str().unwrap_or("CLASSIC").to_ascii_lowercase(),
         cape_id,
@@ -333,8 +371,9 @@ pub async fn apply(client: &reqwest::Client, token: &str, root: &Path, acc: &str
     import_unknown(root, acc, &before)?;
     let a = list(root, acc).into_iter().find(|a| a.id == aspect_id).ok_or_else(|| anyhow!("Ese aspecto ya no existe"))?;
 
-    if a.skin != before.skin_sha1 || a.variant != before.variant {
-        let png = std::fs::read(skin_path(root, acc, safe(&a.skin)?)).context("Falta el PNG de la skin")?;
+    let png = std::fs::read(skin_path(root, acc, safe(&a.skin)?)).context("Falta el PNG de la skin")?;
+    let same_skin = a.skin == before.skin_sha1 || pixel_hash(&png).ok().as_deref() == Some(before.skin_pixels.as_str());
+    if !same_skin || a.variant != before.variant {
         let form = reqwest::multipart::Form::new()
             .text("variant", a.variant.clone())
             .part("file", reqwest::multipart::Part::bytes(png).file_name("skin.png").mime_str("image/png")?);
@@ -380,7 +419,7 @@ mod tests {
     }
 
     fn remote_with(png: Vec<u8>, cape: Option<&str>) -> RemoteState {
-        RemoteState { skin_url: String::new(), skin_sha1: sha1_hex(&png), skin_png: png, variant: "classic".into(), cape_id: cape.map(Into::into), capes: vec![] }
+        RemoteState { skin_url: String::new(), skin_pixels: pixel_hash(&png).unwrap(), skin_sha1: sha1_hex(&png), skin_png: png, variant: "classic".into(), cape_id: cape.map(Into::into), capes: vec![] }
     }
 
     #[test]
@@ -418,6 +457,43 @@ mod tests {
         assert_eq!(std::fs::read_dir(&skins).unwrap().count(), 1);
         delete(&root, "acc", &b.id).unwrap();
         assert_eq!(std::fs::read_dir(&skins).unwrap().count(), 0);
+    }
+
+    /// Mojang re-codifica la skin que se sube: los bytes cambian, los píxeles no.
+    fn reencode(png_bytes: &[u8]) -> Vec<u8> {
+        let img = image::load_from_memory(png_bytes).unwrap();
+        let mut out = std::io::Cursor::new(Vec::new());
+        // Otro encoder (RGB+alpha con otra compresión): mismos píxeles, otros bytes.
+        let enc = image::codecs::png::PngEncoder::new_with_quality(&mut out, image::codecs::png::CompressionType::Best, image::codecs::png::FilterType::Paeth);
+        img.write_with_encoder(enc).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn reconoce_la_skin_aunque_mojang_la_recodifique() {
+        let root = tmp("recode");
+        let skin = png(64, 64, 9);
+        let a = create(&root, "acc", "Mía", &skin, "classic", None).unwrap();
+        let served = reencode(&skin);
+        assert_ne!(sha1_hex(&served), a.skin);
+        let r = remote_with(served, None);
+        assert!(import_unknown(&root, "acc", &r).unwrap().is_none(), "no tiene que crear un 'Actual' duplicado");
+        let all = list(&root, "acc");
+        assert_eq!(in_use(&root, "acc", &all, &r).map(|x| x.id.as_str()), Some(a.id.as_str()));
+    }
+
+    #[test]
+    fn transparentes_con_otro_color_son_iguales() {
+        let mut a = image::RgbaImage::new(64, 64);
+        let mut b = image::RgbaImage::new(64, 64);
+        a.put_pixel(50, 5, image::Rgba([200, 10, 10, 0]));
+        b.put_pixel(50, 5, image::Rgba([0, 0, 0, 0]));
+        let enc = |img: &image::RgbaImage| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        assert_eq!(pixel_hash(&enc(&a)).unwrap(), pixel_hash(&enc(&b)).unwrap());
     }
 
     #[test]

@@ -51,6 +51,7 @@ const TABLE: &[(&str, &str)] = &[
     ("No hay conexión con Microsoft", "No connection to Microsoft"),
     ("Microsoft respondió {}: {}", "Microsoft answered {}: {}"),
     ("No se pudo abrir un puerto local", "Couldn't open a local port"),
+    ("No se pudo abrir el navegador", "Couldn't open the browser"),
     ("Pasaron 5 minutos sin respuesta del navegador", "5 minutes passed with no answer from the browser"),
     ("Inicio de sesión cancelado", "Sign-in cancelled"),
     ("Iniciá sesión con tu cuenta de Microsoft para jugar", "Sign in with your Microsoft account to play"),
@@ -90,6 +91,10 @@ const TABLE: &[(&str, &str)] = &[
     ("El modpack «{}» no terminó de instalarse. Borralo y volvé a instalarlo desde Nuevo perfil.", "The modpack «{}» didn't finish installing. Delete it and install it again from New profile."),
     ("Id de perfil inválido", "Invalid profile id"),
     ("No se pudo borrar {}", "Couldn't delete {}"),
+    ("Falta {}", "Missing {}"),
+    ("No existe {}", "{} doesn't exist"),
+    ("El índice del modpack está dañado", "The modpack index is damaged"),
+    ("{}: ninguna versión para {} anda con tus mods ({}). Cambiá ese mod a otra versión desde Contenido.", "{}: no version for {} works with your mods ({}). Switch that mod to another version from Content."),
     ("«{}» no es un argumento de Java (tienen que empezar con -)", "«{}» isn't a Java argument (they have to start with -)"),
     ("«{}» lo arma Quark: no se puede cambiar", "«{}» is set by Quark: it can't be changed"),
     // Instalación, Java y cargadores
@@ -263,8 +268,10 @@ fn translate(s: &str, depth: u8) -> String {
     if let Some(t) = translate_full(s, depth) {
         return t;
     }
-    // Cadena de contexto de anyhow ("contexto: causa"): traducir cada tramo que se pueda.
-    if let Some((head, tail)) = s.split_once(": ") {
+    // Cadena de contexto de anyhow ("contexto: causa"): probar cada corte en ": " (de izquierda a
+    // derecha: el mensaje mismo puede tener ": " adentro) hasta que el principio sea un mensaje.
+    for (i, _) in s.match_indices(": ") {
+        let (head, tail) = (&s[..i], &s[i + 2..]);
         if let Some(t) = translate_full(head, depth) {
             return format!("{t}: {}", translate(tail, depth + 1));
         }
@@ -303,6 +310,15 @@ mod tests {
         );
         assert_eq!(translate("[Quark] El juego se cerró (código 1)", 0), "[Quark] The game closed (code 1)");
         assert_eq!(translate("Un texto que no está", 0), "Un texto que no está");
+    }
+
+    #[test]
+    fn traduce_aunque_la_plantilla_tenga_dos_puntos() {
+        assert_eq!(
+            translate("La sesión de Microsoft venció: volvé a iniciar sesión: invalid_grant", 0),
+            "The Microsoft session expired: sign in again: invalid_grant"
+        );
+        assert_eq!(translate("No se pudo abrir el navegador", 0), "Couldn't open the browser");
     }
 
     #[test]

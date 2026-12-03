@@ -29,6 +29,10 @@ pub struct AppState {
     /// Token de Minecraft vigente (solo en memoria).
     pub session: tokio::sync::Mutex<HashMap<String, auth::McSession>>,
     pub settings: Mutex<settings::Settings>,
+    /// Una escritura de accounts.json a la vez.
+    pub accounts_lock: tokio::sync::Mutex<()>,
+    /// Para avisar a la UI desde comandos que no la reciben (cuentas que cambian al renovar).
+    pub handle: tauri::AppHandle,
     /// Para cancelar un login en curso.
     pub login_cancel: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub modrinth: reqwest::Client,
@@ -157,6 +161,8 @@ pub fn run() {
                 session: tokio::sync::Mutex::new(HashMap::new()),
                 login_cancel: Mutex::new(None),
                 settings: Mutex::new(settings),
+                accounts_lock: tokio::sync::Mutex::new(()),
+                handle: app.handle().clone(),
                 modrinth: mc::modrinth::client(),
                 modrinth_cache: tokio::sync::Mutex::new(Default::default()),
                 pack_file: Mutex::new(None),

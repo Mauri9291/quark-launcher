@@ -70,11 +70,21 @@ pub fn dir(root: &Path, id: &str) -> PathBuf {
     root.join("accounts").join(id)
 }
 
-/// Lee la lista. Si no existe pero hay un `account.json` viejo, lo migra (y lo borra).
+/// Lee la lista. Si no existe pero hay un `account.json` viejo, lo migra (y lo borra), junto
+/// con su refresh del Administrador de credenciales.
 pub fn load(root: &Path) -> AccountsFile {
+    load_with(root, true)
+}
+
+/// `keyring = false` solo en tests: no tocar el Administrador de credenciales real.
+pub fn load_with(root: &Path, keyring: bool) -> AccountsFile {
     if let Ok(bytes) = std::fs::read(file(root)) {
-        if let Ok(f) = serde_json::from_slice(&bytes) {
-            return f;
+        match serde_json::from_slice(&bytes) {
+            Ok(f) => return f,
+            Err(_) => {
+                // Dañado: se aparta (no se pisa) para no perder la lista sin aviso.
+                let _ = std::fs::rename(file(root), root.join("accounts.json.damaged"));
+            }
         }
     }
     let old = root.join("account.json");
@@ -82,11 +92,20 @@ pub fn load(root: &Path) -> AccountsFile {
         return AccountsFile::default();
     };
     acc.id = final_id(&acc);
+    // Primero el token: si no se pudo mover, se reintenta la próxima vez (account.json queda).
+    if keyring && migrate_keyring(&acc.id).is_err() {
+        return AccountsFile { active: Some(acc.id.clone()), accounts: vec![acc] };
+    }
     let f = AccountsFile { active: Some(acc.id.clone()), accounts: vec![acc] };
     if save(root, &f).is_ok() {
         let _ = std::fs::remove_file(old);
     }
     f
+}
+
+/// Ids de cuenta: UUID de Minecraft o XUID (hex, dígitos y guiones). Se usan como carpeta.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 pub fn save(root: &Path, f: &AccountsFile) -> Result<()> {
@@ -106,11 +125,21 @@ pub fn active(f: &AccountsFile) -> Option<&Account> {
 /// Lo que cambió de id al guardar (`viejo`, `nuevo`), para mover refresh y carpeta.
 pub type Renamed = Option<(String, String)>;
 
-/// Agrega o actualiza (por id o por XUID) y la deja activa. Una cuenta que pasa de
-/// `pending_mojang` a `ready` cambia de id (XUID → UUID): se reemplaza, no se duplica.
-pub fn upsert(f: &mut AccountsFile, mut acc: Account) -> Renamed {
+/// Agrega o actualiza (por id o por XUID); con `activate`, la deja activa (un login nuevo sí,
+/// una renovación no). Una cuenta que pasa de `pending_mojang` a `ready` cambia de id
+/// (XUID → UUID): se reemplaza, no se duplica. Nunca baja de UUID a XUID: si Mojang no devolvió
+/// el perfil esta vez (404/403), se conservan UUID, nombre y skin conocidos.
+pub fn upsert(f: &mut AccountsFile, mut acc: Account, activate: bool) -> Renamed {
     acc.id = final_id(&acc);
     let pos = f.accounts.iter().position(|a| a.id == acc.id || a.xuid == acc.xuid);
+    if let Some(old) = pos.map(|i| &f.accounts[i]) {
+        if acc.mc_uuid.is_none() && old.mc_uuid.is_some() {
+            acc.mc_uuid = old.mc_uuid.clone();
+            acc.mc_name = acc.mc_name.or_else(|| old.mc_name.clone());
+            acc.skin_url = acc.skin_url.or_else(|| old.skin_url.clone());
+            acc.id = final_id(&acc);
+        }
+    }
     let renamed = match pos {
         Some(i) => {
             let old = std::mem::replace(&mut f.accounts[i], acc.clone()).id;
@@ -121,7 +150,10 @@ pub fn upsert(f: &mut AccountsFile, mut acc: Account) -> Renamed {
             None
         }
     };
-    f.active = Some(acc.id);
+    let was_active = renamed.as_ref().is_some_and(|(old, _)| f.active.as_deref() == Some(old.as_str()));
+    if activate || was_active || f.active.is_none() {
+        f.active = Some(acc.id);
+    }
     renamed
 }
 
@@ -183,7 +215,15 @@ pub fn rename_refresh(old: &str, new: &str) -> Result<()> {
     Ok(())
 }
 
+/// Borra la entrada vieja (`microsoft-refresh`), si quedó.
+pub fn delete_legacy_refresh() {
+    if let Ok(e) = entry(KEYRING_OLD) {
+        let _ = e.delete_credential();
+    }
+}
+
 /// Pasa la entrada vieja (`microsoft-refresh`, de cuando había una sola cuenta) a la de `id`.
+/// Solo se llama al migrar `account.json` (la entrada vieja es de esa cuenta).
 pub fn migrate_keyring(id: &str) -> Result<()> {
     let old = entry(KEYRING_OLD)?;
     match old.get_password() {
@@ -231,42 +271,42 @@ mod tests {
             "mcUuid": "abc", "mcName": "Mauri9291", "skinUrl": null, "updatedAt": 1
         });
         std::fs::write(root.join("account.json"), old.to_string()).unwrap();
-        let f = load(&root);
+        let f = load_with(&root, false);
         assert_eq!(f.accounts.len(), 1);
         assert_eq!(f.accounts[0].id, "abc");
         assert_eq!(f.active.as_deref(), Some("abc"));
         assert!(root.join("accounts.json").exists());
         assert!(!root.join("account.json").exists());
         // La segunda vez lee el archivo nuevo.
-        assert_eq!(load(&root).accounts.len(), 1);
+        assert_eq!(load_with(&root, false).accounts.len(), 1);
     }
 
     #[test]
     fn sin_nada_no_hay_cuentas() {
-        let f = load(&tmp("vacio"));
+        let f = load_with(&tmp("vacio"), false);
         assert!(f.accounts.is_empty() && f.active.is_none());
     }
 
     #[test]
     fn upsert_no_duplica() {
         let mut f = AccountsFile::default();
-        assert!(upsert(&mut f, acc("x1", None)).is_none());
+        assert!(upsert(&mut f, acc("x1", None), true).is_none());
         assert_eq!(f.accounts[0].id, "x1");
-        let renamed = upsert(&mut f, acc("x1", Some("uuid-1")));
+        let renamed = upsert(&mut f, acc("x1", Some("uuid-1")), true);
         assert_eq!(f.accounts.len(), 1);
         assert_eq!(f.accounts[0].id, "uuid-1");
         assert_eq!(f.active.as_deref(), Some("uuid-1"));
         assert_eq!(renamed, Some(("x1".into(), "uuid-1".into())));
         // Volver a loguear la misma: se actualiza, no cambia de id.
-        assert!(upsert(&mut f, acc("x1", Some("uuid-1"))).is_none());
+        assert!(upsert(&mut f, acc("x1", Some("uuid-1")), true).is_none());
         assert_eq!(f.accounts.len(), 1);
     }
 
     #[test]
     fn la_nueva_queda_activa() {
         let mut f = AccountsFile::default();
-        upsert(&mut f, acc("a", Some("ua")));
-        upsert(&mut f, acc("b", Some("ub")));
+        upsert(&mut f, acc("a", Some("ua")), true);
+        upsert(&mut f, acc("b", Some("ub")), true);
         assert_eq!(f.accounts.len(), 2);
         assert_eq!(active(&f).unwrap().id, "ub");
     }
@@ -274,13 +314,46 @@ mod tests {
     #[test]
     fn remove_activa_pasa_a_la_siguiente() {
         let mut f = AccountsFile::default();
-        upsert(&mut f, acc("b", Some("ub")));
-        upsert(&mut f, acc("a", Some("ua")));
+        upsert(&mut f, acc("b", Some("ub")), true);
+        upsert(&mut f, acc("a", Some("ua")), true);
         f.active = Some("ub".into());
         remove(&mut f, "ub");
         assert_eq!(f.active.as_deref(), Some("ua"));
         remove(&mut f, "ua");
         assert!(f.active.is_none() && f.accounts.is_empty());
+    }
+
+    #[test]
+    fn refrescar_no_cambia_la_activa() {
+        let mut f = AccountsFile::default();
+        upsert(&mut f, acc("a", Some("ua")), true);
+        upsert(&mut f, acc("b", Some("ub")), true);
+        f.active = Some("ua".into());
+        upsert(&mut f, acc("b", Some("ub")), false);
+        assert_eq!(f.active.as_deref(), Some("ua"));
+    }
+
+    #[test]
+    fn no_baja_de_uuid_a_xuid() {
+        let mut f = AccountsFile::default();
+        upsert(&mut f, acc("x1", Some("uuid-1")), true);
+        // Mojang devolvió 404/403 esta vez: el perfil queda sin UUID en la respuesta.
+        let mut sin = acc("x1", None);
+        sin.status = AccountStatus::NoGame;
+        assert!(upsert(&mut f, sin, false).is_none());
+        assert_eq!(f.accounts[0].id, "uuid-1");
+        assert_eq!(f.accounts[0].mc_uuid.as_deref(), Some("uuid-1"));
+        assert_eq!(f.accounts[0].mc_name.as_deref(), Some("Mauri9291"));
+        assert_eq!(f.accounts[0].status, AccountStatus::NoGame);
+    }
+
+    #[test]
+    fn id_valido() {
+        assert!(valid_id("4f3c9d0e-1234"));
+        assert!(valid_id("2535400000000001"));
+        assert!(!valid_id(""));
+        assert!(!valid_id(".."));
+        assert!(!valid_id("a/b"));
     }
 
     #[test]
