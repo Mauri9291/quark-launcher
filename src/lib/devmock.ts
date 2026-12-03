@@ -1,7 +1,8 @@
 // Backend simulado SOLO para `npm run dev` en un navegador común (sin Tauri).
 // Sirve para ver y probar la interfaz; no entra en el build de la app.
 
-import type { Account, ContentItem, ContentUpdate, GameState, Hit, InstallEvent, Manifest, Profile, Settings } from "./api";
+import type { Account, ContentItem, ContentUpdate, GameState, Hit, InstallEvent, Manifest, Profile, Settings, Aspect, Cape } from "./api";
+import { skinMock } from "./api";
 
 const listeners = new Map<string, Set<(p: unknown) => void>>();
 function emit(name: string, payload: unknown) {
@@ -101,6 +102,9 @@ async function fakeLogin(): Promise<Account> {
   accounts = { active: acc.id, accounts: [...accounts.accounts.filter((a) => a.id !== acc.id), acc] };
   return acc;
 }
+const aspects = new Map<string, Aspect[]>();
+let inUse: string | null = "a1";
+const MOCK_CAPES: Cape[] = [{ id: "hero", alias: "Hero" }, { id: "migrator", alias: "Migrator" }, { id: "15th", alias: "15th Anniversary" }];
 let settings: Settings = { ramMb: 4096, javaSource: "mojang", javaPreset: "balanced", javaArgs: "", onLaunch: "stay", openLogOnCrash: true, accentHue: null, reduceMotion: false, language: null };
 const logs = new Map<string, string[]>();
 const running = new Map<string, number>();
@@ -160,6 +164,51 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return manifest as T;
     case "list_profiles":
       return structuredClone(profiles) as T;
+    case "aspects_get": {
+      await wait(400);
+      const list = aspects.get(String(args.accountId)) ?? [];
+      if (!aspects.has(String(args.accountId))) {
+        list.push({ id: "a1", name: "Actual", skin: "mauri", variant: "classic", capeId: "hero", createdAt: Date.now() - 86400000 });
+        list.push({ id: "a2", name: "Verano", skin: "verano", variant: "slim", capeId: null, createdAt: Date.now() - 3600000 });
+        aspects.set(String(args.accountId), list);
+      }
+      return { aspects: structuredClone(list), inUse: inUse, capes: MOCK_CAPES, online: !location.search.includes("sinred"), error: null } as T;
+    }
+    case "aspect_create": {
+      const list = aspects.get(String(args.accountId)) ?? [];
+      const sha = "s" + Math.random().toString(16).slice(2, 10);
+      skinMock.set(sha, "data:image/png;base64," + String(args.data));
+      const a: Aspect = { id: "a" + Date.now(), name: String(args.name), skin: sha, variant: args.variant as Aspect["variant"], capeId: (args.capeId as string | null) ?? null, createdAt: Date.now() };
+      list.push(a);
+      aspects.set(String(args.accountId), list);
+      return a as T;
+    }
+    case "aspect_update": {
+      const a = (aspects.get(String(args.accountId)) ?? []).find((x) => x.id === args.id)!;
+      if (args.name) a.name = String(args.name);
+      if (args.variant) a.variant = args.variant as Aspect["variant"];
+      if (args.clearCape) a.capeId = null;
+      else if (args.capeId) a.capeId = String(args.capeId);
+      if (args.data) {
+        a.skin = "s" + Math.random().toString(16).slice(2, 10);
+        skinMock.set(a.skin, "data:image/png;base64," + String(args.data));
+      }
+      return structuredClone(a) as T;
+    }
+    case "aspect_duplicate": {
+      const list = aspects.get(String(args.accountId)) ?? [];
+      const src = list.find((x) => x.id === args.id)!;
+      const a = { ...src, id: "a" + Date.now(), name: `${src.name} (copia)`, createdAt: Date.now() };
+      list.push(a);
+      return a as T;
+    }
+    case "aspect_delete":
+      aspects.set(String(args.accountId), (aspects.get(String(args.accountId)) ?? []).filter((x) => x.id !== args.id));
+      return undefined as T;
+    case "aspect_apply":
+      await wait(900);
+      inUse = String(args.id);
+      return { aspects: structuredClone(aspects.get(String(args.accountId)) ?? []), inUse, capes: MOCK_CAPES, online: true, error: null } as T;
     case "settings_get":
       return structuredClone(settings) as T;
     case "settings_set":

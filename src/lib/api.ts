@@ -48,6 +48,32 @@ export interface Settings {
   language: "es" | "en" | null;
 }
 
+/** Un aspecto guardado: skin + modelo de brazos + capa. */
+export interface Aspect {
+  id: string;
+  name: string;
+  /** SHA-1 del PNG de la skin. */
+  skin: string;
+  variant: "classic" | "slim";
+  capeId: string | null;
+  createdAt: number;
+}
+
+export interface Cape {
+  id: string;
+  alias: string;
+}
+
+export interface AspectsView {
+  aspects: Aspect[];
+  /** El aspecto puesto en Minecraft. */
+  inUse: string | null;
+  capes: Cape[];
+  /** Se pudo consultar a Minecraft (si no: solo lo guardado). */
+  online: boolean;
+  error: string | null;
+}
+
 export interface StorageUsage {
   instances: number;
   libraries: number;
@@ -321,6 +347,14 @@ export const api = {
     patch: { name?: string; ramMb?: number; hue?: number; javaPreset?: JavaPreset; javaArgs?: string; javaSource?: JavaSource; javaMajor?: number; javaPath?: string; memGlobal?: boolean; javaGlobal?: boolean },
   ) =>
     (await b).invoke<Profile>("update_profile", { id, ...patch }),
+  aspectsGet: async (accountId: string) => (await b).invoke<AspectsView>("aspects_get", { accountId }),
+  aspectCreate: async (accountId: string, a: { name: string; data: string; variant: string; capeId: string | null }) =>
+    (await b).invoke<Aspect>("aspect_create", { accountId, ...a }),
+  aspectUpdate: async (accountId: string, id: string, a: { name?: string; variant?: string; capeId?: string; clearCape?: boolean; data?: string }) =>
+    (await b).invoke<Aspect>("aspect_update", { accountId, id, ...a }),
+  aspectDuplicate: async (accountId: string, id: string) => (await b).invoke<Aspect>("aspect_duplicate", { accountId, id }),
+  aspectDelete: async (accountId: string, id: string) => (await b).invoke<void>("aspect_delete", { accountId, id }),
+  aspectApply: async (accountId: string, id: string) => (await b).invoke<AspectsView>("aspect_apply", { accountId, id }),
   settingsGet: async () => (await b).invoke<Settings>("settings_get"),
   settingsSet: async (patch: Partial<Settings>) => (await b).invoke<Settings>("settings_set", { patch }),
   storageUsage: async () => (await b).invoke<StorageUsage>("storage_usage"),
@@ -416,6 +450,53 @@ export function mcIconUrl(name: string): string {
 export function modIconUrl(projectId: string, src: string): string {
   if (!inTauri) return src;
   return `http://quark.localhost/modicon/${encodeURIComponent(projectId)}?src=${encodeURIComponent(src)}`;
+}
+
+/** PNG de la skin de un aspecto (o de una capa) guardada por Quark. */
+export function skinUrl(accountId: string, sha1: string): string {
+  if (!inTauri) return skinMock.get(sha1) ?? mockSkin(sha1);
+  return `http://quark.localhost/skin/${encodeURIComponent(accountId)}/${encodeURIComponent(sha1)}`;
+}
+export function capeUrl(accountId: string, capeId: string): string {
+  if (!inTauri) return mockCape(capeId);
+  return `http://quark.localhost/cape/${encodeURIComponent(accountId)}/${encodeURIComponent(capeId)}`;
+}
+
+/** Solo para npm run dev: skins subidas en el navegador (sha1 falso → data URL). */
+export const skinMock = new Map<string, string>();
+
+/** Solo para npm run dev: una skin de 64×64 de colores lisos según la semilla. */
+function mockSkin(seed: string): string {
+  if (typeof document === "undefined") return "";
+  let h = 0;
+  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const x = c.getContext("2d")!;
+  const hue = h % 360;
+  const fill = (col: string, r: number[][]) => { x.fillStyle = col; for (const [a, b, w, hh] of r) x.fillRect(a, b, w, hh); };
+  fill("#c99a74", [[0, 8, 32, 8], [8, 0, 16, 8]]); // cabeza
+  fill("#3b2a1e", [[8, 0, 8, 8], [0, 8, 32, 2], [40, 8, 32, 3]]); // pelo
+  fill(`hsl(${hue} 60% 45%)`, [[16, 20, 24, 12], [20, 16, 16, 4], [40, 20, 16, 12], [44, 16, 8, 4], [32, 52, 16, 12], [36, 48, 8, 4]]); // remera y brazos
+  fill("#2d3550", [[0, 20, 16, 12], [4, 16, 8, 4], [16, 52, 16, 12], [20, 48, 8, 4]]); // piernas
+  fill("#ffffff", [[9, 11, 2, 1], [13, 11, 2, 1]]);
+  fill("#26323d", [[10, 11, 1, 1], [14, 11, 1, 1]]);
+  return c.toDataURL("image/png");
+}
+
+function mockCape(seed: string): string {
+  if (typeof document === "undefined") return "";
+  let h = 0;
+  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 32;
+  const x = c.getContext("2d")!;
+  x.fillStyle = `hsl(${h % 360} 65% 40%)`;
+  x.fillRect(0, 0, 22, 17);
+  x.fillStyle = `hsl(${(h + 40) % 360} 70% 60%)`;
+  x.fillRect(4, 5, 3, 3);
+  return c.toDataURL("image/png");
 }
 
 /** Solo para npm run dev: imágenes propias subidas en el navegador. */
