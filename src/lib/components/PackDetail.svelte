@@ -44,8 +44,13 @@
     loader = l;
     const vs = d ? d.versions.filter((v) => !l || v.loaders.includes(l)) : [];
     versionId = (vs.find((v) => v.stable) ?? vs[0])?.id ?? null;
-    menuOpen = false;
+    menuOpen = loaderMenu = false;
   }
+  let loaderMenu = $state(false);
+  const countFor = (l: string) => {
+    const n = detail?.versions.filter((v) => v.loaders.includes(l)).length ?? 0;
+    return n === 1 ? t("1 versión", "1 version") : t(`${n} versiones`, `${n} versions`);
+  };
   const loaders = $derived(detail ? loadersOf(detail) : []);
   const shownVersions = $derived(detail ? detail.versions.filter((v) => !loader || v.loaders.includes(loader)) : []);
   const soon = (l: string) => l !== "fabric" && l !== "neoforge" && l !== "vanilla";
@@ -141,12 +146,17 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.key !== "Escape" || viewer !== null) return;
-    if (menuOpen) menuOpen = false;
+    if (menuOpen || loaderMenu) menuOpen = loaderMenu = false;
     else onback();
+  }
+  function onWindowClick(e: MouseEvent) {
+    const el = e.target as Element;
+    if (menuOpen && !el.closest(".vsel")) menuOpen = false;
+    if (loaderMenu && !el.closest(".lsel")) loaderMenu = false;
   }
 </script>
 
-<svelte:window onkeydown={onKey} onclick={(e) => menuOpen && !(e.target as Element).closest(".vsel") && (menuOpen = false)} />
+<svelte:window onkeydown={onKey} onclick={onWindowClick} />
 
 <div class="top">
   <button class="h-ghost-icon" aria-label={t("Volver a la lista", "Back to the list")} title={t("Volver", "Back")} onclick={onback}><Icon name="back" size={15} /></button>
@@ -170,18 +180,29 @@
   </div>
   <div class="act">
     {#if loaders.length > 1}
-      <div class="h-segment ldr" role="tablist" aria-label={t("Cargador", "Loader")}>
-        {#each loaders as l (l)}
-          <button class="h-segment-btn" class:active={loader === l} role="tab" aria-selected={loader === l} onclick={() => pickLoader(l)}
-            title={soon(l) ? t(`Quark todavía no soporta ${loaderName(l)}`, `Quark doesn’t support ${loaderName(l)} yet`) : ""}>
-            {loaderName(l)}{#if soon(l)}<span class="soon">{` · ${t("pronto", "soon")}`}</span>{/if}
-          </button>
-        {/each}
+      <!-- Desplegable (no pestañas): con Forge y Quilt la lista va a crecer. -->
+      <div class="h-select lsel">
+        <button class="h-select-btn" class:open={loaderMenu} onclick={() => { loaderMenu = !loaderMenu; menuOpen = false; }} aria-haspopup="listbox" aria-expanded={loaderMenu} aria-label={t("Cargador", "Loader")}>
+          <span>{loader ? loaderName(loader) : t("Cargador", "Loader")}</span>
+          <span class="h-select-chev"><Icon name="chev" size={14} /></span>
+        </button>
+        {#if loaderMenu}
+          <div class="h-select-menu lmenu" role="listbox">
+            {#each loaders as l (l)}
+              <button class="h-select-opt" class:active={loader === l} role="option" aria-selected={loader === l} onclick={() => pickLoader(l)}
+                title={soon(l) ? t(`Quark todavía no soporta ${loaderName(l)}`, `Quark doesn’t support ${loaderName(l)} yet`) : ""}>
+                <span class="vn">{loaderName(l)}</span>
+                {#if soon(l)}<span class="src warn">{t("Pronto", "Soon")}</span>{:else}<span></span>{/if}
+                <span class="muted small">{countFor(l)}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
       </div>
     {/if}
     {#if detail && shownVersions.length}
       <div class="h-select vsel">
-        <button class="h-select-btn" class:open={menuOpen} onclick={() => (menuOpen = !menuOpen)} aria-haspopup="listbox" aria-expanded={menuOpen}>
+        <button class="h-select-btn" class:open={menuOpen} onclick={() => { menuOpen = !menuOpen; loaderMenu = false; }} aria-haspopup="listbox" aria-expanded={menuOpen}>
           <span>Versión {version?.number}{#if version}<span class="muted small"> · MC {version.mcVersions[0]}</span>{/if}</span>
           <span class="h-select-chev"><Icon name="chev" size={14} /></span>
         </button>
@@ -278,9 +299,10 @@
   .src.warn { color: var(--signal-warn); border-color: rgba(245,184,75,.3); background: rgba(245,184,75,.08); }
   .act { display: flex; align-items: center; gap: 10px; }
   .vsel { position: relative; width: 230px; }
-  .ldr { flex: none; grid-auto-columns: auto; }
-  .ldr .h-segment-btn { padding: 7px 12px; font-size: 12px; }
-  .ldr .soon { opacity: .6; }
+  .lsel { position: relative; width: 130px; }
+  .lsel .h-select-btn { width: 100%; font-size: 12px; }
+  .lmenu { left: 0; top: calc(100% + 6px); width: 230px; padding: 6px; }
+  .lmenu .h-select-opt { width: 100%; display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; }
   .vsel .h-select-btn { width: 100%; font-size: 12px; }
   .vmenu { right: 0; left: auto; width: 300px; top: calc(100% + 6px); max-height: 300px; overflow-y: auto; padding: 6px; }
   .vmenu .h-select-opt { width: 100%; display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: center; }
