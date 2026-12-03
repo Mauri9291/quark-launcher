@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { store } from "$lib/store.svelte";
   // Instrumento de Quark: el teseracto (hipercubo 4D). Cada perfil es una "dimensión" del juego.
   // Muestra el estado real del perfil:
   //  · reposo: aristas grises, quieto, sin glow.
@@ -50,7 +51,7 @@
 
     const GREY = [100, 112, 130];
     let col = [...GREY], e = 0, lit = 0, t = 0;
-    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduce = store.reduceMotion;
     let last = performance.now(), raf = 0;
 
     const draw = (now: number) => {

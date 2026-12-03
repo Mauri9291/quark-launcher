@@ -47,7 +47,7 @@
   let atEnd = $state(true);
   const EDGE = 0.14; // franja de cada borde que mueve la fila
   const MAX_SPEED = 11; // px por cuadro en el borde mismo
-  const reduce = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduce = $derived(store.reduceMotion);
 
   const maxScroll = () => (strip ? Math.max(0, strip.scrollWidth - strip.clientWidth) : 0);
   const clamp = (v: number) => Math.min(maxScroll(), Math.max(0, v));

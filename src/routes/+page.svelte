@@ -5,7 +5,7 @@
   import Library from "$lib/components/Library.svelte";
   import ProfileView from "$lib/components/ProfileView.svelte";
   import NewProfile from "$lib/components/NewProfile.svelte";
-  import AccountView from "$lib/components/AccountView.svelte";
+  import SettingsView from "$lib/components/SettingsView.svelte";
   import PlayerView from "$lib/components/PlayerView.svelte";
   import Explore from "$lib/components/Explore.svelte";
   import LoginModal from "$lib/components/LoginModal.svelte";
@@ -64,7 +64,7 @@
     {:else if store.view.name === "player"}
       <PlayerView />
     {:else if store.view.name === "settings"}
-      <AccountView />
+      <SettingsView />
     {:else if profile}
       {#key profile.id}<ProfileView p={profile} />{/key}
     {:else}

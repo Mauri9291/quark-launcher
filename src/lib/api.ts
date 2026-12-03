@@ -12,6 +12,10 @@ export interface Profile {
   /** Modpack del que salió el perfil. */
   pack?: { source: string; projectId: string | null; versionId: string | null } | null;
   ramMb: number;
+  /** Usa la memoria de los ajustes generales. */
+  memGlobal?: boolean;
+  /** Usa el Java de los ajustes generales (distribución, arranque y argumentos). */
+  javaGlobal?: boolean;
   /** Arranque de Java: basic · balanced (por defecto) · optimized. */
   javaPreset?: JavaPreset;
   /** Argumentos de Java propios, en una línea. */
@@ -29,6 +33,28 @@ export interface Profile {
 }
 
 export type JavaPreset = "basic" | "balanced" | "optimized";
+
+/** Ajustes generales de Quark (`settings.json`). */
+export interface Settings {
+  ramMb: number;
+  javaSource: JavaSource;
+  javaPreset: JavaPreset;
+  javaArgs: string;
+  onLaunch: "stay" | "minimize" | "close";
+  openLogOnCrash: boolean;
+  /** Color fijo de la app; null = el del perfil elegido. */
+  accentHue: number | null;
+  reduceMotion: boolean;
+  language: "es" | "en" | null;
+}
+
+export interface StorageUsage {
+  instances: number;
+  libraries: number;
+  assets: number;
+  runtimes: number;
+  caches: number;
+}
 export type JavaSource = "mojang" | "temurin" | "zulu" | "graalvm" | "path";
 
 export interface JavaFound {
@@ -292,9 +318,14 @@ export const api = {
     (await b).invoke<Profile>("create_profile", { name, mcVersion, loader }),
   updateProfile: async (
     id: string,
-    patch: { name?: string; ramMb?: number; hue?: number; javaPreset?: JavaPreset; javaArgs?: string; javaSource?: JavaSource; javaMajor?: number; javaPath?: string },
+    patch: { name?: string; ramMb?: number; hue?: number; javaPreset?: JavaPreset; javaArgs?: string; javaSource?: JavaSource; javaMajor?: number; javaPath?: string; memGlobal?: boolean; javaGlobal?: boolean },
   ) =>
     (await b).invoke<Profile>("update_profile", { id, ...patch }),
+  settingsGet: async () => (await b).invoke<Settings>("settings_get"),
+  settingsSet: async (patch: Partial<Settings>) => (await b).invoke<Settings>("settings_set", { patch }),
+  storageUsage: async () => (await b).invoke<StorageUsage>("storage_usage"),
+  storageClearCache: async () => (await b).invoke<number>("storage_clear_cache"),
+  openDataDir: async () => (await b).invoke<void>("open_data_dir"),
   listMcIcons: async () => (await b).invoke<string[]>("list_mc_icons"),
   setProfileIcon: async (id: string, icon: string | null) => (await b).invoke<Profile>("set_profile_icon", { id, icon }),
   uploadProfileIcon: async (id: string, data: string) => (await b).invoke<Profile>("upload_profile_icon", { id, data }),
@@ -341,7 +372,7 @@ export const api = {
   openUrl: async (url: string) => (await b).invoke<void>("open_url", { url }),
   listScreenshots: async (profileId: string) => (await b).invoke<Shot[]>("list_screenshots", { profileId }),
   openScreenshotsDir: async (profileId: string) => (await b).invoke<void>("open_screenshots_dir", { profileId }),
-  on: async <T>(name: "install-progress" | "game-state" | "game-log" | "auth-step", cb: (p: T) => void) =>
+  on: async <T>(name: "install-progress" | "game-state" | "game-log" | "auth-step" | "open-log", cb: (p: T) => void) =>
     (await b).listen<T>(name, cb),
 };
 

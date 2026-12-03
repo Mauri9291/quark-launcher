@@ -1,6 +1,6 @@
 // Estado de la app (Svelte 5 runes): perfiles, juego en curso, descargas y registros.
 
-import { api, type Account, type AccountsView, type AuthStep, type AuthStepName, type AppInfo, type ContentKind, type GameState, type Manifest, type Profile, type Progress } from "./api";
+import { api, type Account, type AccountsView, type Settings, type AuthStep, type AuthStepName, type AppInfo, type ContentKind, type GameState, type Manifest, type Profile, type Progress } from "./api";
 import { accentFromHex, applyAccent, BRAND } from "./accent";
 
 export type View =
@@ -30,6 +30,13 @@ class Store {
   banner = $state<{ kind: "warn" | "danger"; text: string; action?: { label: string; run: () => void | Promise<void> } } | null>(null);
   newProfileOpen = $state(false);
   accounts = $state<AccountsView>({ active: null, accounts: [] });
+  settings = $state<Settings | null>(null);
+  /** Pestaña con la que se abre la vista de un perfil (por ejemplo, el registro tras un error). */
+  profileTab = $state<"content" | "logs" | "settings">("content");
+  /** Animaciones reducidas: por el ajuste de Quark o por el de Windows. */
+  get reduceMotion(): boolean {
+    return !!this.settings?.reduceMotion || (typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
   /** La cuenta activa (la que juega). */
   get account(): Account | null {
     return this.accounts.accounts.find((a) => a.id === this.accounts.active) ?? null;
@@ -69,6 +76,7 @@ class Store {
     this.info = await api.appInfo();
     await this.refresh();
     this.accounts = await api.accountsGet();
+    this.settings = await api.settingsGet();
     // Primera vez (sin cuentas): arranca en "Tu personaje", que ofrece iniciar sesión.
     if (!this.accounts.accounts.length) this.view = { name: "player" };
     for (const r of await api.runningProfiles()) this.tasks[r.id] = { state: "running", startedMs: r.startedMs };
@@ -90,6 +98,8 @@ class Store {
       this.tasks[e.id] = { ...t, stage: e.stage, progress: e.stage === "download" || e.stage === "loader" ? e.progress : t.progress };
       if (e.stage === "done") this.iconEpoch++;
     });
+    // El juego se cerró con error y el ajuste lo pide: abrir su registro.
+    api.on<string>("open-log", (id) => this.open(id, "logs"));
     api.on<AuthStep>("auth-step", (s) => {
       if (this.login) this.login.steps[s.step] = s.state;
     });
@@ -192,8 +202,18 @@ class Store {
     }
   }
 
-  open(id: string) {
+  open(id: string, tab: "content" | "logs" | "settings" = "content") {
+    this.profileTab = tab;
     this.view = { name: "profile", id };
+  }
+
+  async saveSettings(patch: Partial<Settings>) {
+    try {
+      this.settings = await api.settingsSet(patch);
+    } catch (e) {
+      this.banner = { kind: "warn", text: String(e) };
+      throw e;
+    }
   }
 }
 
@@ -211,7 +231,9 @@ export function hueHex(h: number, s = 72, l = 58): string {
 
 /** Regla 8: el acento sigue al perfil activo; sin perfil, el de la marca. */
 export function tintFor(p: Profile | null) {
-  applyAccent(accentFromHex(p ? hueHex(p.hue) : BRAND.quark));
+  // Un color fijo elegido en Ajustes → Apariencia manda sobre el del perfil.
+  const fixed = store.settings?.accentHue;
+  applyAccent(accentFromHex(fixed != null ? hueHex(fixed) : p ? hueHex(p.hue) : BRAND.quark));
 }
 
 export function ago(ms: number | null): string {

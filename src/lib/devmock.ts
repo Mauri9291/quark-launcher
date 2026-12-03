@@ -1,7 +1,7 @@
 // Backend simulado SOLO para `npm run dev` en un navegador común (sin Tauri).
 // Sirve para ver y probar la interfaz; no entra en el build de la app.
 
-import type { Account, ContentItem, ContentUpdate, GameState, Hit, InstallEvent, Manifest, Profile } from "./api";
+import type { Account, ContentItem, ContentUpdate, GameState, Hit, InstallEvent, Manifest, Profile, Settings } from "./api";
 
 const listeners = new Map<string, Set<(p: unknown) => void>>();
 function emit(name: string, payload: unknown) {
@@ -19,7 +19,7 @@ function pickHue(used: number[]): number {
 }
 const extra = (name: string, hue: number, mc: string, loader: string, h: number): Profile => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, mcVersion: mc, loader, loaderVersion: loader === "fabric" ? "0.17.3" : null, hue, icon: "mc:" + MOCK_ICONS[h % MOCK_ICONS.length], ramMb: 4096, createdAt: Date.now() - 1e8 * h, lastPlayed: Date.now() - 3.6e6 * h * 9, playedSecs: h * 3600, installed: true });
 let profiles: Profile[] = [
-  { id: "survival", name: "Survival", mcVersion: "1.21.10", loader: "fabric", loaderVersion: "0.17.3", hue: 142, icon: "mc:diamond_sword", ramMb: 4096, createdAt: Date.now() - 9e8, lastPlayed: Date.now() - 7.2e6, playedSecs: 38 * 3600, installed: true },
+  { id: "survival", name: "Survival", mcVersion: "1.21.10", loader: "fabric", loaderVersion: "0.17.3", hue: 142, icon: "mc:diamond_sword", ramMb: 4096, memGlobal: true, javaGlobal: true, createdAt: Date.now() - 9e8, lastPlayed: Date.now() - 7.2e6, playedSecs: 38 * 3600, installed: true },
   { id: "creativo", name: "Creativo", mcVersion: "1.20.1", loader: "vanilla", loaderVersion: null, hue: 205, icon: null, ramMb: 4096, createdAt: Date.now() - 5e8, lastPlayed: null, playedSecs: 0, installed: false },
   extra("Skyblock", 48, "1.21.10", "fabric", 3),
   extra("Server de los pibes", 275, "1.21.10", "fabric", 4),
@@ -101,6 +101,7 @@ async function fakeLogin(): Promise<Account> {
   accounts = { active: acc.id, accounts: [...accounts.accounts.filter((a) => a.id !== acc.id), acc] };
   return acc;
 }
+let settings: Settings = { ramMb: 4096, javaSource: "mojang", javaPreset: "balanced", javaArgs: "", onLaunch: "stay", openLogOnCrash: true, accentHue: null, reduceMotion: false, language: null };
 const logs = new Map<string, string[]>();
 const running = new Map<string, number>();
 
@@ -159,6 +160,19 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return manifest as T;
     case "list_profiles":
       return structuredClone(profiles) as T;
+    case "settings_get":
+      return structuredClone(settings) as T;
+    case "settings_set":
+      settings = { ...settings, ...(args.patch as Partial<Settings>) };
+      return structuredClone(settings) as T;
+    case "storage_usage":
+      await wait(300);
+      return { instances: 7.3e9, libraries: 1.2e9, assets: 9.6e8, runtimes: 6.1e8, caches: 1.4e8 } as T;
+    case "storage_clear_cache":
+      await wait(500);
+      return 2.1e8 as T;
+    case "open_data_dir":
+      return undefined as T;
     case "loader_mc_versions":
       return (args.loader === "neoforge" ? manifest.versions.filter((v) => v.kind === "release").slice(0, 6).map((v) => v.id) : null) as T;
     case "create_profile": {
@@ -175,6 +189,8 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       if (args.ramMb) p.ramMb = Number(args.ramMb);
       if (args.hue !== undefined) p.hue = Number(args.hue);
       if (args.javaPreset) p.javaPreset = args.javaPreset as Profile["javaPreset"];
+      if (args.memGlobal !== undefined) p.memGlobal = Boolean(args.memGlobal);
+      if (args.javaGlobal !== undefined) p.javaGlobal = Boolean(args.javaGlobal);
       if (args.javaSource) p.javaSource = args.javaSource as Profile["javaSource"];
       if (args.javaMajor !== undefined) p.javaMajor = Number(args.javaMajor) || null;
       if (args.javaPath !== undefined) {

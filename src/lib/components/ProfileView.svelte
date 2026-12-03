@@ -8,10 +8,11 @@
   import { api, type ContentKind, type JavaOptions, type JavaPreset, type JavaSource, type Profile } from "$lib/api";
   import { ago, loaderLabel, store } from "$lib/store.svelte";
   import { tick, untrack } from "svelte";
+  import { PRESETS, PRESET_DESC, RAM_MAX, RAM_MIN, SOURCE_INFO, SOURCE_ORDER, gb } from "$lib/java";
 
   let { p }: { p: Profile } = $props();
 
-  let tab = $state<"content" | "logs" | "settings">("content");
+  let tab = $state<"content" | "logs" | "settings">(untrack(() => store.profileTab));
   let confirmDelete = $state(false);
   let editIcon = $state(false);
   let ram = $state(4096);
@@ -60,12 +61,6 @@
     await store.refresh();
   }
 
-  const PRESETS: [JavaPreset, string][] = [["basic", "Básico"], ["balanced", "Equilibrado"], ["optimized", "Optimizado"]];
-  const PRESET_DESC: Record<JavaPreset, string> = {
-    basic: "Solo la memoria. Para descartar problemas o armar todo con tus argumentos.",
-    balanced: "Lo mismo que usa el launcher oficial. Recomendado si no sabés cuál elegir.",
-    optimized: "Pausas más cortas con muchos mods (menos tirones). Arranca reservando la mitad de la RAM.",
-  };
   const preset = $derived<JavaPreset>(p.javaPreset ?? "balanced");
 
   async function savePreset(key: JavaPreset) {
@@ -87,14 +82,6 @@
   }
 
   // --- Java: distribución y versión ---
-  const SOURCE_ORDER: JavaSource[] = ["mojang", "temurin", "zulu", "graalvm", "path"];
-  const SOURCE_INFO: Record<JavaSource, { label: string; desc: string }> = {
-    mojang: { label: "Mojang (recomendado)", desc: "El mismo que usa el launcher oficial. Se baja solo." },
-    temurin: { label: "Eclipse Temurin", desc: "OpenJDK de Eclipse Adoptium, el más usado por la comunidad." },
-    zulu: { label: "Azul Zulu", desc: "OpenJDK de Azul, el que usa la app de Modrinth." },
-    graalvm: { label: "GraalVM Community", desc: "Compilador más agresivo: con muchos mods a veces rinde más. Pesa ~300 MB." },
-    path: { label: "Instalado en la PC", desc: "Un Java que ya tengas instalado." },
-  };
   let jopts = $state<JavaOptions | null>(null);
   let jerr = $state<string | null>(null);
   let srcMenu = $state(false);
@@ -157,6 +144,36 @@
     if (srcMenu && !(e.target as Element).closest(".jsel")) srcMenu = false;
   }
 
+  // --- Usar lo general ---
+  const gs = $derived(store.settings);
+  /** Apagar "Usar lo general" copia lo general al perfil como punto de partida. */
+  async function setMemGlobal(on: boolean) {
+    const patch: Parameters<typeof api.updateProfile>[1] = { memGlobal: on };
+    if (!on && gs) {
+      patch.ramMb = gs.ramMb;
+      ram = gs.ramMb;
+    }
+    await api.updateProfile(p.id, patch);
+    await store.refresh();
+  }
+  async function setJavaGlobal(on: boolean) {
+    const patch: Parameters<typeof api.updateProfile>[1] = { javaGlobal: on };
+    if (!on && gs) {
+      patch.javaPreset = gs.javaPreset;
+      patch.javaArgs = gs.javaArgs;
+      // "De la PC" general no tiene ruta: el perfil arranca con Mojang y elige después.
+      patch.javaSource = gs.javaSource === "path" ? "mojang" : gs.javaSource;
+      args = gs.javaArgs;
+    }
+    try {
+      await api.updateProfile(p.id, patch);
+      await store.refresh();
+    } catch (e) {
+      store.banner = { kind: "warn", text: String(e) };
+    }
+  }
+  const openGeneral = () => (store.view = { name: "settings", section: "java" });
+
   async function doDelete() {
     try {
       await api.deleteProfile(p.id);
@@ -169,7 +186,6 @@
     }
   }
 
-  const RAM_MIN = 1024, RAM_MAX = 16384;
 </script>
 
 <svelte:window onclick={onWindowClick} onkeydown={(e) => e.key === "Escape" && (srcMenu = false)} />
@@ -235,16 +251,40 @@
             <span class="src">{p.mcVersion} · {loaderLabel(p)}{p.loaderVersion ? ` ${p.loaderVersion}` : ""}</span>
           </div>
           <div class="h-settings-row">
-            <div><div class="rt">Memoria asignada</div><div class="sub">Para Vanilla alcanzan 2–4 GB; con muchos mods, 6–8 GB.</div></div>
+            <div><div class="rt">Usar la memoria general</div><div class="sub">La de Ajustes → Java y memoria{gs ? ` (${gb(gs.ramMb)})` : ""}. <button class="link" onclick={openGeneral}>Cambiarla</button></div></div>
+            <button class="h-toggle" role="switch" aria-checked={!!p.memGlobal} aria-label="Usar la memoria general" disabled={busy} onclick={() => setMemGlobal(!p.memGlobal)}></button>
+          </div>
+          <div class="h-settings-row" class:inherited={p.memGlobal}>
+            <div><div class="rt">Memoria asignada</div><div class="sub">{p.memGlobal ? "Viene de los ajustes generales." : "Para Vanilla alcanzan 2–4 GB; con muchos mods, 6–8 GB."}</div></div>
             <div class="ram">
-              <input class="h-slider" type="range" min={RAM_MIN} max={RAM_MAX} step={512} bind:value={ram}
-                style="--fill:{((ram - RAM_MIN) / (RAM_MAX - RAM_MIN)) * 100}%" onchange={saveRam} aria-label="Memoria asignada" />
-              <span class="h-readout"><span class="hot">{(ram / 1024).toFixed(1).replace(".0", "")} GB</span></span>
+              {#if p.memGlobal && gs}
+                <input class="h-slider" type="range" min={RAM_MIN} max={RAM_MAX} step={512} value={gs.ramMb} disabled
+                  style="--fill:{((gs.ramMb - RAM_MIN) / (RAM_MAX - RAM_MIN)) * 100}%" aria-label="Memoria general" />
+                <span class="h-readout"><span>{gb(gs.ramMb)}</span></span>
+              {:else}
+                <input class="h-slider" type="range" min={RAM_MIN} max={RAM_MAX} step={512} bind:value={ram}
+                  style="--fill:{((ram - RAM_MIN) / (RAM_MAX - RAM_MIN)) * 100}%" onchange={saveRam} aria-label="Memoria asignada" />
+                <span class="h-readout"><span class="hot">{gb(ram)}</span></span>
+              {/if}
             </div>
           </div>
         </div>
         <div class="h-settings-section">
           <h3>Java</h3>
+          <div class="h-settings-row">
+            <div><div class="rt">Usar el Java general</div><div class="sub">Distribución, arranque y argumentos de Ajustes → Java y memoria. La versión es la que pide Minecraft {p.mcVersion}. <button class="link" onclick={openGeneral}>Cambiarlo</button></div></div>
+            <button class="h-toggle" role="switch" aria-checked={!!p.javaGlobal} aria-label="Usar el Java general" disabled={busy} onclick={() => setJavaGlobal(!p.javaGlobal)}></button>
+          </div>
+          {#if p.javaGlobal && gs}
+            <div class="h-settings-row inherited">
+              <div><div class="rt">Distribución</div><div class="sub">Viene de los ajustes generales.</div></div>
+              <span class="src">{SOURCE_INFO[gs.javaSource].label}</span>
+            </div>
+            <div class="h-settings-row inherited">
+              <div><div class="rt">Arranque</div><div class="sub">Viene de los ajustes generales.</div></div>
+              <span class="src">{PRESETS.find(([k]) => k === gs.javaPreset)?.[1]}{gs.javaArgs ? ` · ${gs.javaArgs}` : ""}</span>
+            </div>
+          {:else}
           <div class="h-settings-row top">
             <div><div class="rt">Distribución</div><div class="sub">Qué Java corre el juego. {jopts ? `Minecraft ${p.mcVersion} pide Java ${jopts.required}.` : ""}</div></div>
             <div class="jcol">
@@ -344,6 +384,7 @@
               {#if argsError}<p class="sub jerr">{argsError}</p>{:else if busy}<p class="sub jdesc">Se aplican la próxima vez que abras el juego.</p>{/if}
             </div>
           </div>
+          {/if}
         </div>
         <div class="h-settings-section">
           <h3>Perfil</h3>
@@ -445,5 +486,8 @@
   .fpath { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .prow { display: flex; gap: 8px; align-items: center; }
   .prow .h-input { flex: 1; min-width: 0; }
+  .inherited { opacity: .55; }
+  .link { font-size: inherit; color: var(--accent-text); padding: 0; }
+  .link:hover { text-decoration: underline; }
   .confirm { width: 420px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
 </style>
