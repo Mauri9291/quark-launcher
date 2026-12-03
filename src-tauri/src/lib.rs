@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod settings;
+pub mod i18n;
 pub mod skins;
 pub mod auth;
 mod commands;
@@ -139,7 +140,13 @@ pub fn run() {
             let root = app.path().app_data_dir()?;
             std::fs::create_dir_all(&root)?;
             let paths = Paths::new(root);
-            let settings = settings::load(&paths.root);
+            let mut settings = settings::load(&paths.root);
+            // Primera vez: el idioma de Windows.
+            if settings.language.is_none() {
+                settings.language = Some(i18n::system_language().into());
+                let _ = settings::save(&paths.root, &settings);
+            }
+            i18n::set(settings.language.as_deref().unwrap_or("es"));
             app.manage(AppState {
                 http: mc::download::client(),
                 paths,

@@ -6,12 +6,13 @@
   import { PRESETS, PRESET_DESC, RAM_MAX, RAM_MIN, SOURCE_INFO, SOURCE_ORDER, gb } from "$lib/java";
   import { untrack } from "svelte";
 
-  type Section = "java" | "play" | "storage" | "appearance" | "security" | "about";
+  type Section = "java" | "play" | "storage" | "appearance" | "language" | "security" | "about";
   const SECTIONS: [Section, string][] = [
     ["java", "Java y memoria"],
     ["play", "Al jugar"],
     ["storage", "Almacenamiento"],
     ["appearance", "Apariencia"],
+    ["language", "Idioma"],
     ["security", "Seguridad"],
     ["about", "Acerca de"],
   ];
@@ -259,6 +260,17 @@
           <div class="h-settings-row">
             <div><div class="rt">Reducir animaciones</div><div class="sub">El teseracto queda quieto y la fila de perfiles no se mueve sola. Si Windows pide menos movimiento, ya se respeta.</div></div>
             <button class="h-toggle" role="switch" aria-checked={s.reduceMotion} aria-label="Reducir animaciones" onclick={() => save({ reduceMotion: !s.reduceMotion })}></button>
+          </div>
+        </div>
+      {:else if section === "language"}
+        <div class="h-settings-section">
+          <div class="h-settings-head"><h3>Idioma</h3></div>
+          <div class="h-settings-row">
+            <div><div class="rt">Idioma de Quark</div><div class="sub">Se cambia al momento. Lo que escriben Minecraft y los mods en el registro queda como viene.</div></div>
+            <div class="h-segment">
+              <button class="h-segment-btn" class:active={s.language !== "en"} onclick={() => s.language === "en" && save({ language: "es" })}>Español</button>
+              <button class="h-segment-btn" class:active={s.language === "en"} onclick={() => s.language !== "en" && save({ language: "en" })}>English</button>
+            </div>
           </div>
         </div>
       {:else if section === "security"}

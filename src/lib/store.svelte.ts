@@ -1,5 +1,6 @@
 // Estado de la app (Svelte 5 runes): perfiles, juego en curso, descargas y registros.
 
+import { i18n } from "./i18n.svelte";
 import { api, type Account, type AccountsView, type Settings, type AuthStep, type AuthStepName, type AppInfo, type ContentKind, type GameState, type Manifest, type Profile, type Progress } from "./api";
 import { accentFromHex, applyAccent, BRAND } from "./accent";
 
@@ -77,6 +78,7 @@ class Store {
     await this.refresh();
     this.accounts = await api.accountsGet();
     this.settings = await api.settingsGet();
+    i18n.lang = this.settings.language ?? "es";
     // Primera vez (sin cuentas): arranca en "Tu personaje", que ofrece iniciar sesión.
     if (!this.accounts.accounts.length) this.view = { name: "player" };
     for (const r of await api.runningProfiles()) this.tasks[r.id] = { state: "running", startedMs: r.startedMs };
@@ -210,6 +212,7 @@ class Store {
   async saveSettings(patch: Partial<Settings>) {
     try {
       this.settings = await api.settingsSet(patch);
+      i18n.lang = this.settings.language ?? "es";
     } catch (e) {
       this.banner = { kind: "warn", text: String(e) };
       throw e;

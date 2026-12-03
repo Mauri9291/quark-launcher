@@ -105,7 +105,7 @@ async function fakeLogin(): Promise<Account> {
 const aspects = new Map<string, Aspect[]>();
 let inUse: string | null = "a1";
 const MOCK_CAPES: Cape[] = [{ id: "hero", alias: "Hero" }, { id: "migrator", alias: "Migrator" }, { id: "15th", alias: "15th Anniversary" }];
-let settings: Settings = { ramMb: 4096, javaSource: "mojang", javaPreset: "balanced", javaArgs: "", onLaunch: "stay", openLogOnCrash: true, accentHue: null, reduceMotion: false, language: null };
+let settings: Settings = { ramMb: 4096, javaSource: "mojang", javaPreset: "balanced", javaArgs: "", onLaunch: "stay", openLogOnCrash: true, accentHue: null, reduceMotion: false, language: "es" };
 const logs = new Map<string, string[]>();
 const running = new Map<string, number>();
 

@@ -28,6 +28,7 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 // ---------------------------------------------------------------------------
 
 use crate::accounts;
+use crate::i18n::tr;
 pub use crate::accounts::{Account, AccountStatus};
 
 /// Token de Minecraft en memoria.
@@ -75,13 +76,16 @@ fn random_token(n: usize) -> String {
     b64url(&bytes)
 }
 
-const DONE_PAGE: &str = r#"<!doctype html><html lang="es"><meta charset="utf-8"><title>Quark</title>
+const DONE_PAGE: &str = r#"<!doctype html><html lang="__LANG__"><meta charset="utf-8"><title>Quark</title>
 <body style="margin:0;height:100vh;display:grid;place-items:center;background:#080a0f;color:#f3f6fc;font-family:'Segoe UI Variable','Segoe UI',sans-serif">
 <div style="text-align:center"><div style="font:700 11px Consolas,monospace;letter-spacing:.16em;color:#9fb0ff">QUARK</div>
 <h1 style="font-size:22px;margin:10px 0 6px">__TITLE__</h1><p style="color:#93a0b8;font-size:13px;margin:0">__TEXT__</p></div></body></html>"#;
 
 fn page(title: &str, text: &str) -> String {
-    DONE_PAGE.replace("__TITLE__", title).replace("__TEXT__", text)
+    DONE_PAGE
+        .replace("__LANG__", if crate::i18n::is_english() { "en" } else { "es" })
+        .replace("__TITLE__", title)
+        .replace("__TEXT__", text)
 }
 
 async fn respond(stream: &mut tokio::net::TcpStream, status: &str, body: &str) {
@@ -119,7 +123,7 @@ async fn wait_for_code(listeners: Vec<TcpListener>, state: &str) -> Result<Strin
         let q: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
 
         if let Some(err) = q.get("error") {
-            respond(&mut stream, "200 OK", &page("No se inició sesión", "Podés cerrar esta pestaña y volver a Quark.")).await;
+            respond(&mut stream, "200 OK", &page(&tr("No se inició sesión", "You didn't sign in"), &tr("Podés cerrar esta pestaña y volver a Quark.", "You can close this tab and go back to Quark."))).await;
             if err == "access_denied" {
                 bail!("Cancelaste el inicio de sesión en Microsoft");
             }
@@ -130,10 +134,10 @@ async fn wait_for_code(listeners: Vec<TcpListener>, state: &str) -> Result<Strin
             continue;
         };
         if q.get("state").map(String::as_str) != Some(state) {
-            respond(&mut stream, "400 Bad Request", &page("Algo no coincide", "Volvé a Quark e intentá de nuevo.")).await;
+            respond(&mut stream, "400 Bad Request", &page(&tr("Algo no coincide", "Something doesn't match"), &tr("Volvé a Quark e intentá de nuevo.", "Go back to Quark and try again."))).await;
             bail!("La respuesta de Microsoft no corresponde a este inicio de sesión");
         }
-        respond(&mut stream, "200 OK", &page("Listo", "Ya podés cerrar esta pestaña y volver a Quark.")).await;
+        respond(&mut stream, "200 OK", &page(&tr("Listo", "Done"), &tr("Ya podés cerrar esta pestaña y volver a Quark.", "You can close this tab and go back to Quark."))).await;
         return Ok(code.clone());
     }
 }

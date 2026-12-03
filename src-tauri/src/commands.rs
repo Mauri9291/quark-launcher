@@ -201,6 +201,7 @@ pub fn settings_set(state: State<AppState>, patch: serde_json::Value) -> Res<cra
         }
     }
     crate::settings::save(&state.paths.root, &s).map_err(err)?;
+    crate::i18n::set(s.language.as_deref().unwrap_or("es"));
     *state.settings.lock().unwrap() = s.clone();
     Ok(s)
 }
