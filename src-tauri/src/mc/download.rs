@@ -32,7 +32,9 @@ pub fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent(concat!("Quark/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(120))
+        // Sin tope total: un archivo de cientos de MB puede tardar minutos. Se corta solo si
+        // deja de llegar información (antes un tope de 120 s cortaba y reiniciaba los grandes).
+        .read_timeout(std::time::Duration::from_secs(30))
         .build()
         .expect("cliente http")
 }
@@ -54,39 +56,80 @@ fn already_ok(job: &Job) -> bool {
 }
 
 async fn fetch_one(client: &reqwest::Client, job: &Job) -> Result<()> {
+    fetch_counted(client, job, &|_| {}).await
+}
+
+/// Como `fetch_one`, avisando cada pedazo que llega (`on_bytes`). Si un intento falla, se
+/// descuenta lo que había sumado.
+async fn fetch_counted(client: &reqwest::Client, job: &Job, on_bytes: &(dyn Fn(i64) + Sync)) -> Result<()> {
     let mut last_err = None;
     for attempt in 0..RETRIES {
         if attempt > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(400 * attempt as u64)).await;
         }
-        match try_fetch(client, job).await {
+        let mut got = 0u64;
+        match try_fetch(client, job, &mut |n| {
+            got += n;
+            on_bytes(n as i64);
+        })
+        .await
+        {
             Ok(()) => return Ok(()),
-            Err(e) => last_err = Some(e),
+            Err(e) => {
+                on_bytes(-(got as i64));
+                last_err = Some(e);
+            }
         }
     }
     Err(last_err.unwrap()).with_context(|| format!("No se pudo bajar {}", job.url))
 }
 
-async fn try_fetch(client: &reqwest::Client, job: &Job) -> Result<()> {
-    let resp = client.get(&job.url).send().await?.error_for_status()?;
-    let bytes = resp.bytes().await?;
-    if let Some(expected) = &job.sha1 {
-        let got = sha1_hex(&bytes);
-        if !got.eq_ignore_ascii_case(expected) {
-            bail!("SHA-1 distinto ({got} en vez de {expected})");
+/// Baja a un temporal al lado del destino, pedazo a pedazo (sin cargar el archivo entero en
+/// memoria), verifica el SHA-1 y recién ahí lo renombra.
+async fn try_fetch(client: &reqwest::Client, job: &Job, on_chunk: &mut (dyn FnMut(u64) + Send)) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut resp = client.get(&job.url).send().await?.error_for_status()?;
+    let dir = job.path.parent().context("Ruta sin carpeta")?;
+    tokio::fs::create_dir_all(dir).await?;
+    let tmp = temp_name(&job.path);
+    let r = async {
+        let mut file = tokio::io::BufWriter::with_capacity(256 * 1024, tokio::fs::File::create(&tmp).await?);
+        let mut hasher = Sha1::new();
+        while let Some(chunk) = resp.chunk().await? {
+            hasher.update(&chunk);
+            file.write_all(&chunk).await?;
+            on_chunk(chunk.len() as u64);
         }
+        file.flush().await?;
+        drop(file);
+        if let Some(expected) = &job.sha1 {
+            let got = hex::encode(hasher.finalize());
+            if !got.eq_ignore_ascii_case(expected) {
+                bail!("SHA-1 distinto ({got} en vez de {expected})");
+            }
+        }
+        tokio::fs::rename(&tmp, &job.path).await?;
+        Ok(())
     }
-    write_atomic(&job.path, &bytes).await
+    .await;
+    if r.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    r
+}
+
+/// Nombre único: dos instalaciones a la vez pueden bajar el mismo archivo compartido (una
+/// librería, un asset) y con un `.part` fijo se pisaban el temporal.
+fn temp_name(path: &Path) -> PathBuf {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    path.with_file_name(format!("{name}.{:08x}.part", rand::random::<u32>()))
 }
 
 pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir).await?;
     }
-    // Nombre único: dos instalaciones a la vez pueden bajar el mismo archivo compartido
-    // (una librería, un asset) y con un `.part` fijo se pisaban el temporal.
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = path.with_file_name(format!("{name}.{:08x}.part", rand::random::<u32>()));
+    let tmp = temp_name(path);
     let r = async {
         tokio::fs::write(&tmp, bytes).await?;
         tokio::fs::rename(&tmp, path).await
@@ -113,11 +156,15 @@ pub async fn run(
     let bytes_done = Arc::new(AtomicU64::new(0));
     let files_done = Arc::new(AtomicU64::new(0));
 
+    // Se avisa como mucho cada 150 ms mientras llegan pedazos (16 descargas a la vez mandarían
+    // miles de eventos), y siempre que termina un archivo.
+    let started = std::time::Instant::now();
+    let last_report = Arc::new(AtomicU64::new(0));
     let report = {
         let (b, f, cb) = (bytes_done.clone(), files_done.clone(), on_progress.clone());
         move || {
             cb(Progress {
-                bytes_done: b.load(Ordering::Relaxed),
+                bytes_done: b.load(Ordering::Relaxed).min(bytes_total),
                 bytes_total,
                 files_done: f.load(Ordering::Relaxed),
                 files_total,
@@ -128,12 +175,39 @@ pub async fn run(
 
     let results: Vec<Result<()>> = stream::iter(jobs)
         .map(|job| {
-            let (b, f, report) = (bytes_done.clone(), files_done.clone(), report.clone());
+            let (b, f, report, last) = (bytes_done.clone(), files_done.clone(), report.clone(), last_report.clone());
             async move {
+                // Solo cuentan los bytes de archivos con tamaño conocido (los que suman al total).
+                let counts = job.size.is_some();
+                let streamed = std::sync::atomic::AtomicI64::new(0);
                 if !already_ok(&job) {
-                    fetch_one(client, &job).await?;
+                    fetch_counted(client, &job, &|n| {
+                        if !counts {
+                            return;
+                        }
+                        streamed.fetch_add(n, Ordering::Relaxed);
+                        if n >= 0 {
+                            b.fetch_add(n as u64, Ordering::Relaxed);
+                        } else {
+                            b.fetch_sub(n.unsigned_abs(), Ordering::Relaxed);
+                        }
+                        let now = started.elapsed().as_millis() as u64;
+                        let prev = last.load(Ordering::Relaxed);
+                        if now >= prev + 150 && last.compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                            report();
+                        }
+                    })
+                    .await?;
                 }
-                b.fetch_add(job.size.unwrap_or(0), Ordering::Relaxed);
+                // Lo que falte para el tamaño declarado (o todo, si ya estaba en disco).
+                if let Some(size) = job.size {
+                    let rest = size as i64 - streamed.load(Ordering::Relaxed);
+                    if rest > 0 {
+                        b.fetch_add(rest as u64, Ordering::Relaxed);
+                    } else if rest < 0 {
+                        b.fetch_sub(rest.unsigned_abs(), Ordering::Relaxed);
+                    }
+                }
                 f.fetch_add(1, Ordering::Relaxed);
                 report();
                 Ok(())

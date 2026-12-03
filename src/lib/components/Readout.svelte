@@ -27,7 +27,7 @@
       <span class="dim">{tr("PARCHEANDO MINECRAFT", "PATCHING MINECRAFT")}</span>
     {:else if !compact && t.progress}
       <span>{t.progress.files_done}/{t.progress.files_total} {tr("ARCHIVOS", "FILES")}</span>
-      <span class="dim">{mb(t.progress.bytes_done)}/{mb(t.progress.bytes_total)} MB · SHA-1</span>
+      <span class="dim">{mb(t.progress.bytes_done)}/{mb(t.progress.bytes_total)} MB{#if t.speed !== undefined && t.progress.bytes_done < t.progress.bytes_total} · {(t.speed / 1048576).toFixed(1)} MB/S{/if}</span>
     {/if}
   {:else if t.state === "launching"}
     <span>{tr("ABRIENDO", "STARTING")} <span class="hot">● JAVA</span></span>

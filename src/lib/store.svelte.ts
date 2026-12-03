@@ -15,6 +15,10 @@ interface Task {
   state: GameState["state"];
   stage?: string;
   progress?: Progress;
+  /** Bytes por segundo de la descarga en curso (promedio suave), si se sabe. */
+  speed?: number;
+  /** Última muestra para calcular `speed`: [ms, bytes]. */
+  sample?: [number, number];
   error?: string;
   startedMs?: number;
 }
@@ -99,7 +103,19 @@ class Store {
     });
     api.on<{ id: string; stage: string; progress: Progress }>("install-progress", (e) => {
       const t = this.tasks[e.id] ?? { state: "installing" };
-      this.tasks[e.id] = { ...t, stage: e.stage, progress: e.stage === "download" || e.stage === "loader" || e.stage === "pack" ? e.progress : t.progress };
+      const bytesStage = e.stage === "download" || e.stage === "pack";
+      // Velocidad: promedio suave entre avisos (llegan cada ~150 ms); se reinicia al cambiar de etapa.
+      let { speed, sample } = t.stage === e.stage ? t : { speed: undefined, sample: undefined };
+      if (bytesStage) {
+        const now = performance.now();
+        const bytes = e.progress.bytes_done;
+        if (sample && now - sample[0] >= 400) {
+          const inst = Math.max(0, ((bytes - sample[1]) * 1000) / (now - sample[0]));
+          speed = speed === undefined ? inst : speed * 0.7 + inst * 0.3;
+          sample = [now, bytes];
+        } else if (!sample) sample = [now, bytes];
+      }
+      this.tasks[e.id] = { ...t, stage: e.stage, speed, sample, progress: bytesStage || e.stage === "loader" ? e.progress : t.progress };
       if (e.stage === "done") this.iconEpoch++;
     });
     // El juego se cerró con error y el ajuste lo pide: abrir su registro.

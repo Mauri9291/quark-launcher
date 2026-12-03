@@ -73,8 +73,18 @@ async fn main() -> anyhow::Result<()> {
     eprintln!("Perfil {} · ícono {:?} · RAM {}", p.id, p.icon, p.ram_mb);
 
     let t0 = std::time::Instant::now();
+    let last_pct = std::sync::Mutex::new(-1i64);
     let emit: install::Emit = Arc::new(move |ev: install::InstallEvent| {
         let pr = ev.progress;
+        // Progreso por bytes del pack: una línea cada 10 %.
+        if ev.stage == "pack" && pr.bytes_total > 0 {
+            let pct = (pr.bytes_done * 100 / pr.bytes_total) as i64 / 10 * 10;
+            let mut last = last_pct.lock().unwrap();
+            if pct != *last {
+                *last = pct;
+                eprintln!("[{:>5.1}s] pack {pct}% · {} / {} MB · {}/{} archivos", t0.elapsed().as_secs_f32(), pr.bytes_done / 1048576, pr.bytes_total / 1048576, pr.files_done, pr.files_total);
+            }
+        }
         if !matches!(ev.stage, "download" | "pack") || pr.files_done == pr.files_total {
             eprintln!("[{:>5.1}s] {} {}/{} archivos", t0.elapsed().as_secs_f32(), ev.stage, pr.files_done, pr.files_total);
         }
