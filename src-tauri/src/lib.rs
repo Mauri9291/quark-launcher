@@ -110,6 +110,9 @@ fn serve_screenshot(app: &tauri::AppHandle, path: &str, query: &str) -> tauri::h
             Ok(bytes) => tauri::http::Response::builder()
                 .header("Content-Type", "image/png")
                 .header("Cache-Control", "max-age=86400")
+                // La vista 3D y la miniatura dibujan la skin en un canvas (crossOrigin):
+                // sin esto WebView2 rechaza la imagen porque la app corre en otro origen.
+                .header("Access-Control-Allow-Origin", "*")
                 .body(bytes)
                 .unwrap(),
             Err(_) => not_found(),
