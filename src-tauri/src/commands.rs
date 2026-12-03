@@ -1191,8 +1191,8 @@ fn decode_pack(data: &str) -> Res<Vec<u8>> {
 }
 
 #[tauri::command]
-pub async fn modpack_search(state: State<'_, AppState>, query: String, offset: Option<u64>) -> Res<modpacks::PackPage> {
-    modpacks::search(&state.modrinth, &state.modrinth_cache, &query, offset.unwrap_or(0)).await.map_err(err)
+pub async fn modpack_search(state: State<'_, AppState>, query: String, offset: Option<u64>, filters: Option<modpacks::PackFilters>) -> Res<modpacks::PackPage> {
+    modpacks::search(&state.modrinth, &state.modrinth_cache, &query, offset.unwrap_or(0), &filters.unwrap_or_default()).await.map_err(err)
 }
 
 #[tauri::command]

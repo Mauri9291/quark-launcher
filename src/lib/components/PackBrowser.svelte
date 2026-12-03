@@ -4,7 +4,7 @@
   import Icon from "./Icon.svelte";
   import PackDetail from "./PackDetail.svelte";
   import { api, type PackHit, type PackSummary } from "$lib/api";
-  import { compact } from "$lib/store.svelte";
+  import { compact, LOADER_NAMES, store } from "$lib/store.svelte";
   import { onMount } from "svelte";
 
   let { onback, onclose }: { onback: () => void; onclose: () => void } = $props();
@@ -23,12 +23,41 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
 
+  // Filtros (como en Modrinth): categorías (todas a la vez), versión de Minecraft y cargador.
+  const CATEGORIES: [string, () => string][] = [
+    ["adventure", () => t("Aventura", "Adventure")],
+    ["challenging", () => t("Desafío", "Challenging")],
+    ["combat", () => t("Combate", "Combat")],
+    ["kitchen-sink", () => t("De todo un poco", "Kitchen sink")],
+    ["lightweight", () => t("Liviano", "Lightweight")],
+    ["magic", () => t("Magia", "Magic")],
+    ["multiplayer", () => t("Multijugador", "Multiplayer")],
+    ["optimization", () => t("Optimización", "Optimization")],
+    ["quests", () => t("Misiones", "Quests")],
+    ["technology", () => t("Tecnología", "Technology")],
+  ];
+  const catName = (id: string) => CATEGORIES.find(([c]) => c === id)?.[1]() ?? id;
+  let cats = $state<string[]>([]);
+  let mcVersion = $state<string | null>(null);
+  let loaderF = $state<string | null>(null);
+  let menu = $state<"cat" | "ver" | "loader" | null>(null);
+  let verFilter = $state("");
+  const releases = $derived((store.manifest?.versions ?? []).filter((v) => v.kind === "release" && (!verFilter.trim() || v.id.includes(verFilter.trim()))));
+  const filtered = $derived(cats.length > 0 || !!mcVersion || !!loaderF);
+  function setFilter(fn: () => void) {
+    fn();
+    load(true);
+  }
+  function toggleCat(c: string) {
+    setFilter(() => (cats = cats.includes(c) ? cats.filter((x) => x !== c) : [...cats, c]));
+  }
+
   async function load(reset: boolean) {
     const my = ++seq;
     loading = true;
     error = null;
     try {
-      const page = await api.modpackSearch(query, reset ? 0 : hits.length);
+      const page = await api.modpackSearch(query, reset ? 0 : hits.length, { categories: cats, version: mcVersion, loader: loaderF });
       if (my !== seq) return;
       // Al paginar, Modrinth puede repetir un pack si el orden cambió entre pedidos (descargas
       // en vivo); repetido rompe el #each con clave.
@@ -50,6 +79,7 @@
 
   onMount(() => {
     load(true);
+    store.loadManifest();
     return () => clearTimeout(timer);
   });
   function onInput() {
@@ -81,11 +111,13 @@
   const needs = (h: PackHit) => loaderName(h.loaders.find((l) => !["fabric", "quilt", "forge", "neoforge"].includes(l)) ?? h.loaders[0] ?? "");
 
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape" && !open && !file) onclose();
+    if (e.key !== "Escape" || open || file) return;
+    if (menu) menu = null;
+    else onclose();
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onclick={() => (menu = null)} />
 
 {#if open || file}
   <PackDetail projectId={open} file={file} onback={() => { open = null; file = null; }} {onclose} />
@@ -114,8 +146,66 @@
     </div>
   {/if}
 
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="filters" onclick={(e) => e.stopPropagation()}>
+    <div class="h-select" class:open={menu === "cat"}>
+      <button class="h-select-btn" class:open={menu === "cat"} class:set={cats.length > 0} onclick={() => (menu = menu === "cat" ? null : "cat")}>
+        <span>{cats.length === 0 ? t("Categorías", "Categories") : cats.length === 1 ? catName(cats[0]) : t(`${cats.length} categorías`, `${cats.length} categories`)}</span>
+        <span class="h-select-chev"><Icon name="chev" size={13} /></span>
+      </button>
+      {#if menu === "cat"}
+        <div class="h-select-menu fmenu" role="listbox" aria-multiselectable="true">
+          {#each CATEGORIES as [id, name] (id)}
+            <button class="h-select-opt" class:active={cats.includes(id)} role="option" aria-selected={cats.includes(id)} onclick={() => toggleCat(id)}>
+              <span>{name()}</span>{#if cats.includes(id)}<Icon name="check" size={13} />{/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    <div class="h-select" class:open={menu === "ver"}>
+      <button class="h-select-btn" class:open={menu === "ver"} class:set={!!mcVersion} onclick={() => (menu = menu === "ver" ? null : "ver")}>
+        <span>{mcVersion ?? t("Versión", "Version")}</span>
+        <span class="h-select-chev"><Icon name="chev" size={13} /></span>
+      </button>
+      {#if menu === "ver"}
+        <div class="h-select-menu fmenu vmenu" role="listbox">
+          <label class="h-search"><Icon name="search" size={12} /><input placeholder={t("Buscar versión", "Search version")} bind:value={verFilter} /></label>
+          <div class="vlist">
+            <button class="h-select-opt" class:active={!mcVersion} role="option" aria-selected={!mcVersion} onclick={() => setFilter(() => { mcVersion = null; menu = null; })}>
+              <span>{t("Todas", "All")}</span>{#if !mcVersion}<Icon name="check" size={13} />{/if}
+            </button>
+            {#each releases as v (v.id)}
+              <button class="h-select-opt" class:active={v.id === mcVersion} role="option" aria-selected={v.id === mcVersion} onclick={() => setFilter(() => { mcVersion = v.id; menu = null; })}>
+                <span>{v.id}</span>{#if v.id === mcVersion}<Icon name="check" size={13} />{/if}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
+    <div class="h-select" class:open={menu === "loader"}>
+      <button class="h-select-btn" class:open={menu === "loader"} class:set={!!loaderF} onclick={() => (menu = menu === "loader" ? null : "loader")}>
+        <span>{loaderF ? LOADER_NAMES[loaderF] : t("Cargador", "Loader")}</span>
+        <span class="h-select-chev"><Icon name="chev" size={13} /></span>
+      </button>
+      {#if menu === "loader"}
+        <div class="h-select-menu fmenu" role="listbox">
+          {#each [null, "fabric", "quilt", "forge", "neoforge"] as l (l ?? "all")}
+            <button class="h-select-opt" class:active={l === loaderF} role="option" aria-selected={l === loaderF} onclick={() => setFilter(() => { loaderF = l; menu = null; })}>
+              <span>{l ? LOADER_NAMES[l] : t("Todos", "All")}</span>{#if l === loaderF}<Icon name="check" size={13} />{/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    {#if filtered}
+      <button class="btn-txt clear" onclick={() => setFilter(() => { cats = []; mcVersion = null; loaderF = null; })}><Icon name="close" size={12} />{t("Limpiar", "Clear")}</button>
+    {/if}
+  </div>
+
   <div class="list-head">
-    <span class="lbl">{query.trim() ? t("Resultados", "Results") : t("Populares", "Popular")}</span>
+    <span class="lbl">{query.trim() || filtered ? t("Resultados", "Results") : t("Populares", "Popular")}</span>
     {#if total}<span class="h-readout dim">{compact(total)}</span>{/if}
   </div>
 
@@ -126,7 +216,7 @@
         <button class="btn-txt" onclick={() => load(true)}><Icon name="refresh" size={13} />{t("Reintentar", "Retry")}</button>
       </div>
     {:else if !loading && hits.length === 0}
-      <div class="state"><p class="sub">{t(`No hay modpacks que coincidan con “${query}”.`, `No modpacks match “${query}”.`)}</p></div>
+      <div class="state"><p class="sub">{query.trim() ? t(`No hay modpacks que coincidan con “${query}”.`, `No modpacks match “${query}”.`) : t("No hay modpacks con esos filtros.", "No modpacks with those filters.")}</p></div>
     {/if}
     {#each hits as h (h.projectId)}
       <button class="row" class:off={!h.supported} onclick={() => (open = h.projectId)}>
@@ -162,6 +252,17 @@
   .src .h-segment-btn { padding: 7px 14px; font-size: 12px; }
   .src .h-segment-btn:disabled { opacity: .4; cursor: default; }
   .list-head { display: flex; align-items: center; gap: 8px; }
+  .filters { display: flex; gap: 8px; align-items: center; }
+  .filters .h-select { position: relative; width: 170px; }
+  .filters .h-select-btn { width: 100%; padding-top: 6px; padding-bottom: 6px; font-size: 12px; }
+  .filters .h-select-btn.set { border-color: rgba(var(--accent-rgb), .45); color: var(--accent-text); }
+  .fmenu { left: 0; top: calc(100% + 6px); min-width: 100%; padding: 6px; z-index: 30; max-height: 320px; overflow-y: auto; }
+  .fmenu .h-select-opt { width: 100%; display: grid; grid-template-columns: 1fr 14px; gap: 8px; align-items: center; font-size: 12.5px; }
+  .vmenu { display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+  .vmenu .h-search { padding: 5px 10px; }
+  .vmenu .h-search input { font-size: 12px; }
+  .vlist { overflow-y: auto; min-height: 0; max-height: 250px; }
+  .clear { font-size: 12px; }
   .lbl { font-family: var(--font-hud); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
   .list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin: 0 -6px; padding: 0 6px; }
   .row {

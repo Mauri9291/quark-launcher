@@ -99,6 +99,13 @@ export interface JavaOptions {
   detected: JavaFound[];
 }
 
+/** Filtros de la búsqueda de modpacks (Modrinth). */
+export interface PackFilters {
+  categories?: string[];
+  version?: string | null;
+  loader?: string | null;
+}
+
 export interface PackHit {
   projectId: string;
   slug: string;
@@ -424,7 +431,7 @@ export const api = {
   javaOptions: async (profileId: string) => (await b).invoke<JavaOptions>("java_options", { profileId }),
   openModrinth: async (projectId: string) => (await b).invoke<void>("open_modrinth", { projectId }),
   profileStats: async (profileId: string) => (await b).invoke<ProfileStats>("profile_stats", { profileId }),
-  modpackSearch: async (query: string, offset = 0) => (await b).invoke<PackPage>("modpack_search", { query, offset }),
+  modpackSearch: async (query: string, offset = 0, filters: PackFilters = {}) => (await b).invoke<PackPage>("modpack_search", { query, offset, filters }),
   modpackDetail: async (projectId: string) => (await b).invoke<PackDetail>("modpack_detail", { projectId }),
   modpackSummary: async (projectId: string | null, versionId: string) => (await b).invoke<PackSummary>("modpack_summary", { projectId, versionId }),
   modpackFileSummary: async (data: string) => (await b).invoke<{ token: string; summary: PackSummary }>("modpack_file_summary", { data }),

@@ -73,7 +73,7 @@ const PACKS = [
 ] as const;
 const packHit = ([slug, title, author, downloads, loaders, mc, hue]: (typeof PACKS)[number]) => ({
   projectId: slug, slug, title, author, description: `${title}: un modpack de ejemplo para probar la ficha.`,
-  iconUrl: svgImg(hue, 96, 96), downloads, loaders: [...loaders], mcVersions: [...mc], supported: loaders.includes("fabric" as never),
+  iconUrl: svgImg(hue, 96, 96), downloads, loaders: [...loaders], mcVersions: [...mc], supported: true,
 });
 
 // `?cuentas=0` arranca sin cuentas (primera vez).
@@ -401,7 +401,8 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     }
     case "modpack_search": {
       const q = String(args.query ?? "").toLowerCase().trim();
-      const hits = PACKS.map(packHit).filter((h) => !q || h.title.toLowerCase().includes(q));
+      const f = (args.filters ?? {}) as { loader?: string | null; version?: string | null };
+      const hits = PACKS.map(packHit).filter((h) => (!q || h.title.toLowerCase().includes(q)) && (!f.loader || (h.loaders as string[]).includes(f.loader)) && (!f.version || (h.mcVersions as string[]).includes(f.version)));
       if (q === "error") throw "No hay conexión con Modrinth";
       return { hits, total: hits.length, offset: 0 } as T;
     }
@@ -434,7 +435,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       await new Promise((r) => setTimeout(r, 400));
       return {
         name: pk[1], minecraft: vid.endsWith("v1") ? pk[5][pk[5].length - 1] : pk[5][0], loader, loaderVersion: loader === "fabric" ? "0.17.3" : "47.3.0",
-        supported: loader === "fabric" || loader === "neoforge", mods: Array.from({ length: n }, (_, i) => `mod-de-ejemplo-${i + 1}.jar`), files: n + 3, downloadBytes: n * 1.6e6, ramMb: n > 150 ? 8192 : n > 50 ? 6144 : 4096,
+        supported: true, mods: Array.from({ length: n }, (_, i) => `mod-de-ejemplo-${i + 1}.jar`), files: n + 3, downloadBytes: n * 1.6e6, ramMb: n > 150 ? 8192 : n > 50 ? 6144 : 4096,
       } as T;
     }
     case "modpack_install": {

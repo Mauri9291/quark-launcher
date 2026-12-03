@@ -17,6 +17,15 @@
   let supportedFor = $state("vanilla");
   let supportedError = $state<string | null>(null);
   let menuOpen = $state(false);
+  let loaderOpen = $state(false);
+  type Loader = "vanilla" | "fabric" | "quilt" | "forge" | "neoforge";
+  const LOADERS: { id: Loader; sub: () => string }[] = [
+    { id: "vanilla", sub: () => t("Sin mods", "No mods") },
+    { id: "fabric", sub: () => t("Liviano, el más usado", "Lightweight, the most used") },
+    { id: "quilt", sub: () => t("Fork de Fabric, carga sus mods", "Fabric fork, loads its mods") },
+    { id: "forge", sub: () => t("El clásico, desde 1.7.10", "The classic, 1.7.10 and up") },
+    { id: "neoforge", sub: () => t("Sucesor de Forge, desde 1.20.2", "Forge’s successor, 1.20.2 and up") },
+  ];
   let filter = $state("");
   let saving = $state(false);
   let error = $state<string | null>(null);
@@ -83,13 +92,14 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape") {
-      if (menuOpen) menuOpen = false;
+      if (menuOpen || loaderOpen) menuOpen = loaderOpen = false;
       else close();
     }
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<!-- Un clic afuera cierra los desplegables (regla 12). -->
+<svelte:window onkeydown={onKey} onclick={() => (menuOpen = loaderOpen = false)} />
 
 <div class="m-head">
   <div class="head-l">
@@ -104,10 +114,12 @@
   <input class="h-input" bind:value={name} oninput={() => (nameTouched = true)} maxlength="60" />
 </div>
 
+<div class="pair">
 <div class="field">
   <span class="lbl">{t("Versión", "Version")}</span>
-  <div class="h-select" class:open={menuOpen}>
-    <button class="h-select-btn" class:open={menuOpen} onclick={() => (menuOpen = !menuOpen)} aria-haspopup="listbox" aria-expanded={menuOpen}>
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="h-select" class:open={menuOpen} onclick={(e) => e.stopPropagation()}>
+    <button class="h-select-btn" class:open={menuOpen} onclick={() => { menuOpen = !menuOpen; loaderOpen = false; }} aria-haspopup="listbox" aria-expanded={menuOpen}>
       {#if store.manifestError}
         <span class="err">{t("No se pudo leer la lista de Mojang", "Couldn’t read Mojang’s list")}</span>
       {:else if !store.manifest}
@@ -146,13 +158,25 @@
 
 <div class="field">
   <span class="lbl">{t("Cargador", "Loader")}</span>
-  <div class="h-segment">
-    <button class="h-segment-btn" class:active={loader === "vanilla"} onclick={() => (loader = "vanilla")}>Vanilla</button>
-    <button class="h-segment-btn" class:active={loader === "fabric"} onclick={() => (loader = "fabric")}>Fabric</button>
-    <button class="h-segment-btn" class:active={loader === "quilt"} onclick={() => (loader = "quilt")}>Quilt</button>
-    <button class="h-segment-btn" class:active={loader === "forge"} onclick={() => (loader = "forge")}>Forge</button>
-    <button class="h-segment-btn" class:active={loader === "neoforge"} onclick={() => (loader = "neoforge")}>NeoForge</button>
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="h-select" class:open={loaderOpen} onclick={(e) => e.stopPropagation()}>
+    <button class="h-select-btn" class:open={loaderOpen} onclick={() => { loaderOpen = !loaderOpen; menuOpen = false; }} aria-haspopup="listbox" aria-expanded={loaderOpen}>
+      <span>{LOADER_NAMES[loader]}</span>
+      <span class="h-select-chev"><Icon name="chev" size={14} /></span>
+    </button>
+    {#if loaderOpen}
+      <div class="h-select-menu lmenu" role="listbox">
+        {#each LOADERS as l (l.id)}
+          <button class="h-select-opt" class:active={l.id === loader} role="option" aria-selected={l.id === loader}
+            onclick={() => { loader = l.id; loaderOpen = false; }}>
+            <span class="lname">{LOADER_NAMES[l.id]}<span class="lsub">{l.sub()}</span></span>
+            {#if l.id === loader}<Icon name="check" size={14} />{/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
   </div>
+</div>
 </div>
 
 {#if loader === "fabric"}
@@ -183,6 +207,12 @@
   .head-l { display: flex; align-items: center; gap: 10px; }
   .h-select { position: relative; }
   .h-select-btn { width: 100%; }
+  /* Versión y cargador, lado a lado */
+  .pair { display: grid; grid-template-columns: 1fr 190px; gap: 12px; }
+  .lmenu { left: 0; right: 0; top: calc(100% + 6px); padding: 6px; }
+  .lmenu .h-select-opt { width: 100%; display: grid; grid-template-columns: 1fr 16px; gap: 8px; align-items: center; }
+  .lname { display: flex; flex-direction: column; gap: 1px; }
+  .lsub { font-size: 11px; color: var(--muted); }
   .small { font-size: 11px; }
   .err { color: var(--signal-danger-text); font-size: 12px; }
   .vmenu { left: 0; right: 0; top: calc(100% + 6px); display: flex; flex-direction: column; max-height: 330px; padding: 8px; overflow: hidden; }

@@ -103,8 +103,38 @@ fn is_release(v: &str) -> bool {
     v.chars().next().is_some_and(|c| c.is_ascii_digit()) && !v.contains('w') && !v.contains('-')
 }
 
-pub async fn search(client: &reqwest::Client, cache: &tokio::sync::Mutex<Cache>, query: &str, offset: u64) -> Result<PackPage> {
-    let facets = serde_json::to_string(&vec![vec!["project_type:modpack"]])?;
+/// Categorías de modpacks de Modrinth (`/v2/tag/category`, `project_type: modpack`).
+pub const CATEGORIES: &[&str] =
+    &["adventure", "challenging", "combat", "kitchen-sink", "lightweight", "magic", "multiplayer", "optimization", "quests", "technology"];
+
+/// Filtros de la búsqueda: categorías (todas tienen que estar), versión de Minecraft y cargador.
+#[derive(Debug, Default, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PackFilters {
+    pub categories: Vec<String>,
+    pub version: Option<String>,
+    pub loader: Option<String>,
+}
+
+/// Facets de Modrinth: AND entre listas, OR adentro de cada una. Lo desconocido se ignora.
+fn facets(f: &PackFilters) -> Vec<Vec<String>> {
+    let mut out = vec![vec!["project_type:modpack".to_string()]];
+    for c in &f.categories {
+        if CATEGORIES.contains(&c.as_str()) {
+            out.push(vec![format!("categories:{c}")]);
+        }
+    }
+    if let Some(v) = f.version.as_deref().filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || ".-_ ".contains(c))) {
+        out.push(vec![format!("versions:{v}")]);
+    }
+    if let Some(l) = f.loader.as_deref().filter(|l| is_loader(l)) {
+        out.push(vec![format!("categories:{l}")]);
+    }
+    out
+}
+
+pub async fn search(client: &reqwest::Client, cache: &tokio::sync::Mutex<Cache>, query: &str, offset: u64, filters: &PackFilters) -> Result<PackPage> {
+    let facets = serde_json::to_string(&facets(filters))?;
     let index = if query.trim().is_empty() { "downloads" } else { "relevance" };
     let url = format!("{API}/search?query={}&facets={}&index={index}&limit=20&offset={offset}", enc(query.trim()), enc(&facets));
     let v = cached(client, cache, url).await?;
@@ -268,5 +298,23 @@ mod tests {
         assert_eq!(s.ram_mb, 4096);
         assert!(s.supported);
         assert_eq!(s.loader_version.as_deref(), Some("0.17.3"));
+    }
+
+    #[test]
+    fn filtros_a_facets() {
+        let f = PackFilters {
+            categories: vec!["magic".into(), "inventada".into(), "quests".into()],
+            version: Some("1.20.1".into()),
+            loader: Some("forge".into()),
+        };
+        let got = facets(&f);
+        let want: Vec<Vec<String>> = [["project_type:modpack"], ["categories:magic"], ["categories:quests"], ["versions:1.20.1"], ["categories:forge"]]
+            .iter()
+            .map(|x| x.iter().map(|s| s.to_string()).collect())
+            .collect();
+        assert_eq!(got, want);
+        // Valores raros no llegan a la URL.
+        let raro = PackFilters { version: Some("1.20\"]".into()), loader: Some("liteloader".into()), ..Default::default() };
+        assert_eq!(facets(&raro).len(), 1);
     }
 }
