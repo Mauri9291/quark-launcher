@@ -86,6 +86,8 @@ const TABLE: &[(&str, &str)] = &[
     ("El perfil está en uso: cerrá el juego primero", "The profile is in use: close the game first"),
     ("Ese perfil ya está instalando o jugando", "That profile is already installing or playing"),
     ("Esperá a que termine lo que se está instalando o jugando.", "Wait until what's installing or playing finishes."),
+    ("Esperá a que termine la instalación o cerrá el juego para cambiar el contenido", "Wait for the install to finish or close the game to change the content"),
+    ("Esa versión no es de este modpack", "That version isn't from this modpack"),
     ("No existe el perfil «{}»", "The profile «{}» doesn't exist"),
     ("El perfil necesita un nombre", "The profile needs a name"),
     ("El modpack «{}» no terminó de instalarse. Borralo y volvé a instalarlo desde Nuevo perfil.", "The modpack «{}» didn't finish installing. Delete it and install it again from New profile."),

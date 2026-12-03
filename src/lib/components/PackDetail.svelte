@@ -52,7 +52,7 @@
     if (!vid || file) return;
     summary = null;
     summaryError = null;
-    api.modpackSummary(vid).then(
+    api.modpackSummary(detail?.projectId ?? null, vid).then(
       (s) => vid === versionId && (summary = s),
       (e) => vid === versionId && (summaryError = String(e)),
     );
@@ -82,13 +82,22 @@
     return bytes >= 1e9 ? `${(bytes / 1073741824).toFixed(1).replace(".", ",")} GB` : `${Math.max(1, Math.round(bytes / 1048576))} MB`;
   }
 
-  // Links de la descripción: siempre afuera, en el navegador.
+  // Links de la descripción: siempre afuera, en el navegador. Los relativos ("/mod/sodium",
+  // "#instalar") son de la página del pack en Modrinth. El clic del medio también: sin esto,
+  // WebView2 abría una ventana suya.
   function onDescClick(e: MouseEvent) {
     const a = (e.target as Element).closest("a");
-    if (!a) return;
+    if (!a || (e.type === "auxclick" && e.button !== 1)) return;
     e.preventDefault();
     const href = a.getAttribute("href");
-    if (href && /^https?:\/\//.test(href)) api.openUrl(href);
+    if (!href) return;
+    let url: URL;
+    try {
+      url = new URL(href, `https://modrinth.com/modpack/${detail?.slug ?? ""}`);
+    } catch {
+      return;
+    }
+    if (url.protocol === "https:" || url.protocol === "http:") api.openUrl(url.href);
   }
 
   async function install() {
@@ -183,7 +192,7 @@
       {#if detail}
         <!-- HTML saneado en Rust (ammonia) -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="md selectable" onclick={onDescClick}>{@html detail.bodyHtml}</div>
+        <div class="md selectable" onclick={onDescClick} onauxclick={onDescClick}>{@html detail.bodyHtml}</div>
       {:else}
         <p class="sub">{t("Cargando la ficha…", "Loading details…")}</p>
       {/if}

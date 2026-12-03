@@ -112,6 +112,9 @@ pub fn read_index(bytes: &[u8]) -> Result<PackIndex> {
         .context("El archivo no es un modpack de Modrinth (falta modrinth.index.json)")?
         .read_to_string(&mut json)?;
     let raw: RawIndex = serde_json::from_str(&json).context("El índice del modpack está dañado")?;
+    // Los overrides también se validan acá: un pack con rutas peligrosas se rechaza en el
+    // resumen, antes de crear el perfil (no recién al extraer, con todo ya bajado).
+    override_plan(&mut zip)?;
 
     let mut files = Vec::new();
     for f in raw.files {
@@ -148,11 +151,10 @@ pub fn modrinth_ids(u: &str) -> Option<(String, String)> {
     }
 }
 
-/// Copia `overrides/` y después `client-overrides/` (pisa) a la carpeta del juego.
-/// Valida todas las rutas antes de escribir la primera.
-pub fn extract_overrides(bytes: &[u8], game_dir: &Path) -> Result<u32> {
-    let mut zip = open(bytes)?;
-    let mut plan: Vec<(u8, usize, PathBuf)> = Vec::new();
+/// Archivos de `overrides/` y `client-overrides/` en el orden en que se copian (el segundo
+/// pisa al primero), con su ruta ya validada: (orden, índice en el zip, ruta relativa).
+fn override_plan<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> Result<Vec<(u8, usize, PathBuf)>> {
+    let mut plan = Vec::new();
     for i in 0..zip.len() {
         let f = zip.by_index(i)?;
         if f.is_dir() {
@@ -169,6 +171,14 @@ pub fn extract_overrides(bytes: &[u8], game_dir: &Path) -> Result<u32> {
         plan.push((order, i, safe_rel(rest)?));
     }
     plan.sort_by_key(|(o, i, _)| (*o, *i));
+    Ok(plan)
+}
+
+/// Copia `overrides/` y después `client-overrides/` (pisa) a la carpeta del juego.
+/// Valida todas las rutas antes de escribir la primera.
+pub fn extract_overrides(bytes: &[u8], game_dir: &Path) -> Result<u32> {
+    let mut zip = open(bytes)?;
+    let plan = override_plan(&mut zip)?;
     let mut written = std::collections::HashSet::new();
     for (_, i, rel) in plan {
         let mut f = zip.by_index(i)?;
@@ -264,7 +274,8 @@ pub async fn install_files(client: &reqwest::Client, paths: &Paths, profile_id: 
     let total = jobs.len();
     let id = profile_id.to_string();
     let e = emit.clone();
-    download::run(client, jobs, Arc::new(move |progress| e(InstallEvent { id: id.clone(), stage: "download", progress }))).await?;
+    // Etapa propia: la descarga de Minecraft ya llegó a 100 % y esta arranca de cero.
+    download::run(client, jobs, Arc::new(move |progress| e(InstallEvent { id: id.clone(), stage: "pack", progress }))).await?;
     emit(InstallEvent { id: profile_id.into(), stage: "extract", progress: Default::default() });
     extract_overrides(bytes, &game)?;
     modrinth::add_items(paths, profile_id, items)?;
@@ -400,6 +411,8 @@ mod tests {
         let evil = pack(idx, &[("overrides/../evil.txt", "mal")]);
         assert!(extract_overrides(&evil, &game).is_err());
         assert!(!dir.join("evil.txt").exists());
+        // Y se rechaza ya al leer el índice (antes de crear el perfil).
+        assert!(read_index(&evil).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

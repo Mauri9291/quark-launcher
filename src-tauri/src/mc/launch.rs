@@ -176,6 +176,8 @@ pub struct Command {
     pub cwd: PathBuf,
 }
 
+const OUTPUT_UTF8: &[&str] = &["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8", "-Dsun.stderr.encoding=UTF-8"];
+
 pub fn build(paths: &Paths, profile: &Profile, prep: &Prepared, auth: &Auth) -> Command {
     let v = &prep.version;
     let game_dir = paths.game_dir(&profile.id);
@@ -227,7 +229,12 @@ pub fn build(paths: &Paths, profile: &Profile, prep: &Prepared, auth: &Auth) -> 
         }
     }
 
-    let mut args = java_flags(profile);
+    // Salida de Java en UTF-8 (Quark la lee como UTF-8): sin esto, en Windows sale en Cp1252 y
+    // los acentos o el "©" de algunos mods llegaban rotos al registro. stdout.encoding es de
+    // Java 18+; sun.* lo respetan las anteriores. Van primero para que los argumentos propios
+    // del perfil puedan pisarlos.
+    let mut args = OUTPUT_UTF8.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    args.extend(java_flags(profile));
     if let Some(l) = &prep.logging_arg {
         args.push(l.clone());
     }

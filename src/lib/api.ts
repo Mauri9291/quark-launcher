@@ -196,7 +196,7 @@ export interface Progress {
 
 export interface InstallEvent {
   id: string;
-  stage: "meta" | "download" | "loader" | "extract" | "done";
+  stage: "meta" | "download" | "loader" | "pack" | "extract" | "done";
   progress: Progress;
 }
 
@@ -400,7 +400,7 @@ export const api = {
   profileStats: async (profileId: string) => (await b).invoke<ProfileStats>("profile_stats", { profileId }),
   modpackSearch: async (query: string, offset = 0) => (await b).invoke<PackPage>("modpack_search", { query, offset }),
   modpackDetail: async (projectId: string) => (await b).invoke<PackDetail>("modpack_detail", { projectId }),
-  modpackSummary: async (versionId: string) => (await b).invoke<PackSummary>("modpack_summary", { versionId }),
+  modpackSummary: async (projectId: string | null, versionId: string) => (await b).invoke<PackSummary>("modpack_summary", { projectId, versionId }),
   modpackFileSummary: async (data: string) => (await b).invoke<{ token: string; summary: PackSummary }>("modpack_file_summary", { data }),
   modpackInstall: async (source: PackSource) => (await b).invoke<Profile>("modpack_install", { source }),
   openUrl: async (url: string) => (await b).invoke<void>("open_url", { url }),

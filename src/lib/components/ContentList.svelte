@@ -7,7 +7,8 @@
 
   // `kind` = pestaña abierta (Mods · Resource packs · Shaders); ProfileView la usa para que
   // "Agregar contenido" abra Explorar en el mismo tipo.
-  let { p, kind = $bindable("mod") }: { p: Profile; kind?: ContentKind } = $props();
+  // `locked`: el perfil instala o juega; el backend rechaza cambios, así que se apagan acá.
+  let { p, kind = $bindable("mod"), locked = false }: { p: Profile; kind?: ContentKind; locked?: boolean } = $props();
 
   const KIND_LABEL: Record<string, string> = { mod: "Mod", resourcepack: "Resource pack", shader: "Shader" };
   const KIND_TABS: { key: ContentKind; label: string }[] = [
@@ -93,7 +94,8 @@
     if (first || !tabs.some((t) => t.key === kind)) kind = tabs.find((t) => count(t.key) > 0)?.key ?? tabs[0].key;
     // Lo que trajo un modpack (sin título real, ícono ni versión) o lo instalado antes de que
     // existieran autor y fecha se completa una vez desde Modrinth.
-    if (items.some((i) => !i.versionNumber || !i.author || !i.published)) {
+    // No mientras instala: el modpack todavía está escribiendo content.json.
+    if (!locked && items.some((i) => !i.versionNumber || !i.author || !i.published)) {
       try {
         items = await api.contentEnrich(p.id);
       } catch {
@@ -116,6 +118,14 @@
     load(true).then(() => {
       if (items.length) check();
     });
+  });
+
+  // Al terminar de instalar (o cerrar el juego) se relee: un modpack recién bajado aparece
+  // completo sin tener que salir y volver a entrar.
+  let wasLocked = false;
+  $effect(() => {
+    if (wasLocked && !locked) load();
+    wasLocked = locked;
   });
 
   /** Al entrar se pide sin forzar: si la última comprobación es reciente (6 h) vuelve lo
@@ -267,12 +277,16 @@
   {/if}
 </div>
 
+{#if locked}
+  <p class="note">{t("Mientras el perfil se instala o el juego está abierto, el contenido no se puede cambiar.", "While the profile installs or the game is open, the content can’t be changed.")}</p>
+{/if}
+
 {#if kind === "shader" && p.loader !== "vanilla" && iris !== "ok"}
   <div class="iris">
     <Icon name="warn" size={14} />
     <span>{iris === "off" ? t("Iris está desactivado: los shaders no se van a ver.", "Iris is disabled: shaders won’t show.") : t("Los shaders necesitan el mod Iris, y este perfil no lo tiene.", "Shaders need the Iris mod, and this profile doesn’t have it.")}</span>
     <span class="spacer"></span>
-    <button class="btn-txt" disabled={irisBusy} onclick={fixIris}>
+    <button class="btn-txt" disabled={irisBusy || locked} onclick={fixIris}>
       {#if iris === "off"}{irisBusy ? t("Activando…", "Enabling…") : t("Activar Iris", "Enable Iris")}{:else}<Icon name="download" size={13} stroke={2} />{irisBusy ? t("Instalando…", "Installing…") : t("Instalar Iris", "Install Iris")}{/if}
     </button>
   </div>
@@ -298,7 +312,7 @@
         {#if blockedCount}<span class="blk">{blockedCount} {t("sin versión compatible", "with no compatible version")}</span>{/if}
         <span class="spacer"></span>
         {#if stable.length}
-          <button class="btn-txt" disabled={applyingAll} onclick={updateAll}>
+          <button class="btn-txt" disabled={applyingAll || locked} onclick={updateAll}>
             {applyingAll ? t("Actualizando…", "Updating…") : stable.length === pending.length ? t("Actualizar todo", "Update all") : t(`Actualizar estables (${stable.length})`, `Update stable (${stable.length})`)}
           </button>
         {/if}
@@ -323,7 +337,7 @@
               <Icon name="warn" size={12} />Sin actualización compatible
             </div>
           {:else if up}
-            <button class="mod-up" disabled={busy[it.projectId]} onclick={() => setVersion(it, up.versionId, true)} title={up.skipped ? t(`Actualizar a ${up.versionNumber}. Se salteó la ${up.skipped}.`, `Update to ${up.versionNumber}. Skipped ${up.skipped}.`) : t(`Actualizar a ${up.versionNumber}`, `Update to ${up.versionNumber}`)}>
+            <button class="mod-up" disabled={busy[it.projectId] || locked} onclick={() => setVersion(it, up.versionId, true)} title={up.skipped ? t(`Actualizar a ${up.versionNumber}. Se salteó la ${up.skipped}.`, `Update to ${up.versionNumber}. Skipped ${up.skipped}.`) : t(`Actualizar a ${up.versionNumber}`, `Update to ${up.versionNumber}`)}>
               <span class="h-led"></span>{busy[it.projectId] ? t("Actualizando…", "Updating…") : t(`Actualizar a ${up.versionNumber}`, `Update to ${up.versionNumber}`)}
               {#if CHANNEL[up.channel]}<span class="chan">{CHANNEL[up.channel]}</span>{/if}
             </button>
@@ -335,7 +349,7 @@
         <span class="cell author" title={it.author ?? ""}>{it.author ?? "—"}</span>
 
         <div class="h-select compact vsel">
-          <button class="h-select-btn" class:open={menuFor === it.projectId} disabled={busy[it.projectId]} onclick={() => openMenu(it)} title={t("Elegir versión", "Pick version")}>
+          <button class="h-select-btn" class:open={menuFor === it.projectId} disabled={busy[it.projectId] || locked} onclick={() => openMenu(it)} title={t("Elegir versión", "Pick version")}>
             <span class="vtxt">{busy[it.projectId] && !up ? t("Cambiando…", "Changing…") : it.versionNumber}</span>
             <span class="h-select-chev"><Icon name="chev" size={12} /></span>
           </button>
@@ -370,8 +384,8 @@
         </div>
 
         <span class="cell date" title={it.published ?? ""}>{fecha(it.published) || "—"}</span>
-        <button class="h-toggle" role="switch" aria-checked={it.enabled} aria-label={t(`Activar ${it.title}`, `Enable ${it.title}`)} onclick={() => toggle(it)}></button>
-        <button class="h-ghost-icon del" title={t("Quitar", "Remove")} aria-label={t(`Quitar ${it.title}`, `Remove ${it.title}`)} onclick={() => remove(it)}><Icon name="trash" size={15} /></button>
+        <button class="h-toggle" role="switch" aria-checked={it.enabled} aria-label={t(`Activar ${it.title}`, `Enable ${it.title}`)} disabled={locked} onclick={() => toggle(it)}></button>
+        <button class="h-ghost-icon del" title={t("Quitar", "Remove")} aria-label={t(`Quitar ${it.title}`, `Remove ${it.title}`)} disabled={locked} onclick={() => remove(it)}><Icon name="trash" size={15} /></button>
       </div>
     {/each}
   </div>

@@ -371,6 +371,15 @@ fn push_log(app: &AppHandle, id: &str, line: String) {
     let _ = app.emit("game-log", LogLine { id: id.into(), line });
 }
 
+/// Contenido no se toca mientras el perfil instala o juega: un modpack a medio bajar todavía
+/// escribe en `mods/` y `content.json`, y Java tiene los jars abiertos.
+fn idle(state: &AppState, id: &str) -> Res<()> {
+    if state.busy.lock().unwrap().contains(id) {
+        return Err(loc("Esperá a que termine la instalación o cerrá el juego para cambiar el contenido".into()));
+    }
+    Ok(())
+}
+
 /// Toma el perfil para una tarea; falla si ya está ocupado.
 fn claim(state: &AppState, id: &str) -> Res<()> {
     if !state.busy.lock().unwrap().insert(id.to_string()) {
@@ -527,10 +536,14 @@ async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<St
     {
         let (app, id) = (app.clone(), id.to_string());
         tauri::async_runtime::spawn(async move {
-            let mut lines = BufReader::new(stream).lines();
+            // Por bytes y con from_utf8_lossy: con `lines()` un byte que no es UTF-8 (un "©" en
+            // Cp1252 de un mod) cortaba el bucle, nadie vaciaba más el pipe y, al llenarse,
+            // Java quedaba bloqueado escribiendo: el juego se congelaba.
+            let mut lines = BufReader::new(stream).split(b'\n');
             let mut xml = logxml::LogXml::default();
-            while let Ok(Some(line)) = lines.next_line().await {
-                for l in xml.push(&line) {
+            while let Ok(Some(raw)) = lines.next_segment().await {
+                let line = String::from_utf8_lossy(&raw);
+                for l in xml.push(line.trim_end_matches('\r')) {
                     push_log(&app, &id, l);
                 }
             }
@@ -1011,6 +1024,7 @@ pub async fn modrinth_search(
 
 #[tauri::command]
 pub async fn modrinth_install(state: State<'_, AppState>, profile_id: String, project_id: String) -> Res<Vec<String>> {
+    idle(&state, &profile_id)?;
     modrinth::install(&state.modrinth, &state.paths, &profile_id, &project_id).await.map_err(err)
 }
 
@@ -1021,11 +1035,13 @@ pub fn content_list(state: State<AppState>, profile_id: String) -> Vec<modrinth:
 
 #[tauri::command]
 pub fn content_remove(state: State<AppState>, profile_id: String, project_id: String) -> Res<()> {
+    idle(&state, &profile_id)?;
     modrinth::remove(&state.paths, &profile_id, &project_id).map_err(err)
 }
 
 #[tauri::command]
 pub fn content_toggle(state: State<AppState>, profile_id: String, project_id: String, enabled: bool) -> Res<()> {
+    idle(&state, &profile_id)?;
     modrinth::toggle(&state.paths, &profile_id, &project_id, enabled).map_err(err)
 }
 
@@ -1047,6 +1063,7 @@ pub async fn content_set_version(
     version_id: String,
     strict: Option<bool>,
 ) -> Res<modrinth::SetResult> {
+    idle(&state, &profile_id)?;
     modrinth::set_version(&state.modrinth, &state.paths, &profile_id, &project_id, &version_id, strict.unwrap_or(false)).await.map_err(err)
 }
 
@@ -1118,8 +1135,8 @@ pub async fn modpack_detail(state: State<'_, AppState>, project_id: String) -> R
 }
 
 #[tauri::command]
-pub async fn modpack_summary(state: State<'_, AppState>, version_id: String) -> Res<modpacks::PackSummary> {
-    let bytes = modpacks::mrpack_bytes(&state.http, &state.paths, &version_id).await.map_err(err)?;
+pub async fn modpack_summary(state: State<'_, AppState>, project_id: Option<String>, version_id: String) -> Res<modpacks::PackSummary> {
+    let bytes = modpacks::mrpack_bytes(&state.modrinth, &state.paths, project_id.as_deref(), &version_id).await.map_err(err)?;
     let index = mrpack::read_index(&bytes).map_err(err)?;
     Ok(modpacks::summarize(&index))
 }
@@ -1163,7 +1180,7 @@ pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source:
     let (bytes, title, icon, pack) = match source {
         PackSource::Modrinth { project_id, version_id } => {
             let d = modpacks::detail(&state.modrinth, &state.modrinth_cache, &project_id).await.map_err(err)?;
-            let bytes = modpacks::mrpack_bytes(&state.http, &state.paths, &version_id).await.map_err(err)?;
+            let bytes = modpacks::mrpack_bytes(&state.modrinth, &state.paths, Some(&d.project_id), &version_id).await.map_err(err)?;
             let pack = profiles::PackRef { source: "modrinth".into(), project_id: Some(d.project_id.clone()), version_id: Some(version_id) };
             (Arc::new(bytes), Some(d.title), d.icon_url, pack)
         }

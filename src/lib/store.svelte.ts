@@ -99,7 +99,7 @@ class Store {
     });
     api.on<{ id: string; stage: string; progress: Progress }>("install-progress", (e) => {
       const t = this.tasks[e.id] ?? { state: "installing" };
-      this.tasks[e.id] = { ...t, stage: e.stage, progress: e.stage === "download" || e.stage === "loader" ? e.progress : t.progress };
+      this.tasks[e.id] = { ...t, stage: e.stage, progress: e.stage === "download" || e.stage === "loader" || e.stage === "pack" ? e.progress : t.progress };
       if (e.stage === "done") this.iconEpoch++;
     });
     // El juego se cerró con error y el ajuste lo pide: abrir su registro.

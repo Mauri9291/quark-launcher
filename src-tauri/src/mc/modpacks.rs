@@ -192,9 +192,16 @@ pub async fn detail(client: &reqwest::Client, cache: &tokio::sync::Mutex<Cache>,
 }
 
 /// Baja (o reusa) el `.mrpack` de una versión: `cache/modrinth/packs/<versión>.mrpack`.
-pub async fn mrpack_bytes(client: &reqwest::Client, paths: &Paths, version_id: &str) -> Result<Vec<u8>> {
+/// `client` es el de Modrinth (User-Agent propio). Con `project_id`, se niega si la versión es
+/// de otro proyecto (si no, la ficha de un pack podría instalar el `.mrpack` de otro).
+pub async fn mrpack_bytes(client: &reqwest::Client, paths: &Paths, project_id: Option<&str>, version_id: &str) -> Result<Vec<u8>> {
     let vid = safe_name(version_id)?;
     let v = get_json(client, &format!("{API}/version/{vid}")).await?;
+    if let Some(p) = project_id {
+        if v["project_id"].as_str() != Some(p) {
+            anyhow::bail!("Esa versión no es de este modpack");
+        }
+    }
     let (url, _name, sha1, size) = primary_file(&v)?;
     let path = paths.root.join("cache").join("modrinth").join("packs").join(format!("{vid}.mrpack"));
     download::run(client, vec![Job { url, path: path.clone(), sha1, size }], std::sync::Arc::new(|_| {})).await?;

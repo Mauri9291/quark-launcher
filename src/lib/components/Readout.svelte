@@ -13,7 +13,7 @@
     : isLoader ? (t.progress.files_total > 0 ? Math.floor((Math.max(0, t.progress.files_done - 1) / t.progress.files_total) * 100) : 0)
     : t.progress.bytes_total > 0 ? Math.floor((t.progress.bytes_done / t.progress.bytes_total) * 100) : 0,
   );
-  const stageLabel = $derived(isLoader ? `${tr("INSTALANDO", "INSTALLING")} ${p.loader.toUpperCase()}` : t.stage === "extract" ? tr("PREPARANDO", "PREPARING") : t.stage === "meta" || !t.progress ? tr("CONSULTANDO", "CHECKING") : tr("DESCARGANDO", "DOWNLOADING"));
+  const stageLabel = $derived(isLoader ? `${tr("INSTALANDO", "INSTALLING")} ${p.loader.toUpperCase()}` : t.stage === "pack" ? tr("DESCARGANDO MODPACK", "DOWNLOADING MODPACK") : t.stage === "extract" ? tr("PREPARANDO", "PREPARING") : t.stage === "meta" || !t.progress ? tr("CONSULTANDO", "CHECKING") : tr("DESCARGANDO", "DOWNLOADING"));
 </script>
 
 <div class="h-readout">

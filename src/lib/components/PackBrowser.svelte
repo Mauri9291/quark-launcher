@@ -18,6 +18,8 @@
   let file = $state<{ summary: PackSummary; token: string; name: string } | null>(null);
   let fileInput = $state<HTMLInputElement>();
   let fileBusy = $state(false);
+  // Aparte del de búsqueda: un .mrpack roto no tiene que vaciar la lista ni ofrecer "Reintentar".
+  let fileError = $state<string | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
 
@@ -28,7 +30,11 @@
     try {
       const page = await api.modpackSearch(query, reset ? 0 : hits.length);
       if (my !== seq) return;
-      hits = reset ? page.hits : [...hits, ...page.hits];
+      // Al paginar, Modrinth puede repetir un pack si el orden cambió entre pedidos (descargas
+      // en vivo); repetido rompe el #each con clave.
+      const seen = new Set(reset ? [] : hits.map((h) => h.projectId));
+      const fresh = page.hits.filter((h) => !seen.has(h.projectId) && seen.add(h.projectId));
+      hits = reset ? fresh : [...hits, ...fresh];
       total = page.total;
     } catch (e) {
       if (my !== seq) return;
@@ -57,7 +63,7 @@
     input.value = "";
     if (!f) return;
     fileBusy = true;
-    error = null;
+    fileError = null;
     try {
       const buf = new Uint8Array(await f.arrayBuffer());
       let bin = "";
@@ -65,7 +71,7 @@
       const r = await api.modpackFileSummary(btoa(bin));
       file = { summary: r.summary, token: r.token, name: f.name };
     } catch (err) {
-      error = String(err);
+      fileError = `${f.name}: ${String(err)}`;
     } finally {
       fileBusy = false;
     }
@@ -101,6 +107,12 @@
     </div>
     <input bind:this={fileInput} type="file" accept=".mrpack" hidden onchange={pickFile} />
   </div>
+  {#if fileError}
+    <div class="ferr">
+      <Icon name="warn" size={14} /><span>{fileError}</span>
+      <button class="h-ghost-icon" aria-label={t("Cerrar aviso", "Dismiss")} onclick={() => (fileError = null)}><Icon name="close" size={12} /></button>
+    </div>
+  {/if}
 
   <div class="list-head">
     <span class="lbl">{query.trim() ? t("Resultados", "Results") : t("Populares", "Popular")}</span>
@@ -169,5 +181,7 @@
   .side .h-readout { gap: 6px; font-size: 9.5px; }
   .state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 26px 0; text-align: center; }
   .err { color: var(--signal-danger-text); font-size: 12.5px; }
+  .ferr { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border-radius: 12px; font-size: 12px; color: var(--signal-danger-text); background: color-mix(in srgb, var(--signal-danger-text) 7%, transparent); border: 1px solid color-mix(in srgb, var(--signal-danger-text) 28%, transparent); }
+  .ferr span { flex: 1; color: var(--text); }
   .h-more { align-self: center; margin: 8px 0; }
 </style>

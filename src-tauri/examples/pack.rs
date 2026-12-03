@@ -1,7 +1,7 @@
 //! Prueba (solo desarrollo) de modpacks: instala un pack de Modrinth en la carpeta real de Quark,
 //! muestra qué quedó registrado y, con --launch, lo abre sin cuenta hasta que carga el sonido.
 //! Al final borra el perfil de prueba.
-//! Uso: cargo run --example pack -- <slug> [--launch] [--fail-hash]
+//! Uso: cargo run --example pack -- <slug> [--neoforge] [--launch] [--fail-hash]
 
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -46,16 +46,17 @@ async fn main() -> anyhow::Result<()> {
     let mr = modrinth::client();
     let cache = tokio::sync::Mutex::new(modrinth::Cache::default());
 
+    let loader = if args.iter().any(|a| a == "--neoforge") { "neoforge" } else { "fabric" };
     let d = modpacks::detail(&mr, &cache, &slug).await?;
     let v = d
         .versions
         .iter()
-        .find(|v| v.stable && v.loaders.iter().any(|l| l == "fabric"))
-        .or(d.versions.iter().find(|v| v.loaders.iter().any(|l| l == "fabric")))
-        .ok_or_else(|| anyhow::anyhow!("{slug} no tiene versiones de Fabric"))?;
+        .find(|v| v.stable && v.loaders.iter().any(|l| l == loader))
+        .or(d.versions.iter().find(|v| v.loaders.iter().any(|l| l == loader)))
+        .ok_or_else(|| anyhow::anyhow!("{slug} no tiene versiones de {loader}"))?;
     eprintln!("{} de {} · versión {} ({:?}) · galería {} · descripción {} caracteres", d.title, d.author, v.number, v.mc_versions, d.gallery.len(), d.body_html.len());
 
-    let mut bytes = modpacks::mrpack_bytes(&http, &paths, &v.id).await?;
+    let mut bytes = modpacks::mrpack_bytes(&mr, &paths, Some(&d.project_id), &v.id).await?;
     if fail_hash {
         bytes = break_first_hash(&bytes)?;
     }
@@ -74,7 +75,7 @@ async fn main() -> anyhow::Result<()> {
     let t0 = std::time::Instant::now();
     let emit: install::Emit = Arc::new(move |ev: install::InstallEvent| {
         let pr = ev.progress;
-        if ev.stage != "download" || pr.files_done == pr.files_total {
+        if !matches!(ev.stage, "download" | "pack") || pr.files_done == pr.files_total {
             eprintln!("[{:>5.1}s] {} {}/{} archivos", t0.elapsed().as_secs_f32(), ev.stage, pr.files_done, pr.files_total);
         }
     });
@@ -106,22 +107,23 @@ async fn main() -> anyhow::Result<()> {
             .args(&cmd.args).current_dir(&cmd.cwd)
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
             .spawn()?;
-        let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
-        let mut err = BufReader::new(child.stderr.take().unwrap()).lines();
+        // Por bytes: un byte que no sea UTF-8 no tiene que cortar la lectura (ver commands.rs).
+        let mut out = BufReader::new(child.stdout.take().unwrap()).split(b'\n');
+        let mut err = BufReader::new(child.stderr.take().unwrap()).split(b'\n');
         let deadline = tokio::time::sleep(std::time::Duration::from_secs(240));
         tokio::pin!(deadline);
         let mut xml = LogXml::default();
         let mut ok = false;
         'outer: loop {
             tokio::select! {
-                l = out.next_line() => match l? {
-                    Some(raw) => for l in xml.push(&raw) {
+                l = out.next_segment() => match l? {
+                    Some(raw) => for l in xml.push(String::from_utf8_lossy(&raw).trim_end()) {
                         if l.contains("Loading") && l.contains("mods") { eprintln!("{l}"); }
                         if l.contains("Sound engine started") { ok = true; break 'outer; }
                     },
                     None => break 'outer,
                 },
-                l = err.next_line() => if let Some(l) = l? { if l.contains("Exception") { eprintln!("ERR {l}"); } },
+                l = err.next_segment() => if let Some(l) = l?.map(|b| String::from_utf8_lossy(&b).into_owned()) { if l.contains("Exception") { eprintln!("ERR {l}"); } },
                 _ = &mut deadline => { eprintln!("Tiempo agotado"); break; }
                 s = child.wait() => { eprintln!("El juego terminó solo: {s:?}"); break; }
             }

@@ -36,7 +36,8 @@ pub struct Prepared {
 #[serde(rename_all = "camelCase")]
 pub struct InstallEvent {
     pub id: String,
-    /// meta · download · loader (processors de NeoForge: files = pasos) · extract · done
+    /// meta · download · loader (processors de NeoForge: files = pasos) · pack (archivos de
+    /// un modpack) · extract · done
     pub stage: &'static str,
     pub progress: Progress,
 }

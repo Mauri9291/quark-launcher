@@ -241,7 +241,7 @@
 
   <div class="scroll">
     {#if tab === "content"}
-      <ContentList {p} bind:kind={contentKind} />
+      <ContentList {p} bind:kind={contentKind} locked={busy} />
     {:else if tab === "logs"}
       {#if logs.length === 0}
         <p class="sub">{t("Acá aparece lo que escribe Minecraft mientras corre. Todavía no hay nada.", "What Minecraft writes while it runs shows up here. Nothing yet.")}</p>

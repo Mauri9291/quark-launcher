@@ -83,10 +83,19 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir).await?;
     }
-    let tmp = path.with_extension("part");
-    tokio::fs::write(&tmp, bytes).await?;
-    tokio::fs::rename(&tmp, path).await?;
-    Ok(())
+    // Nombre único: dos instalaciones a la vez pueden bajar el mismo archivo compartido
+    // (una librería, un asset) y con un `.part` fijo se pisaban el temporal.
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!("{name}.{:08x}.part", rand::random::<u32>()));
+    let r = async {
+        tokio::fs::write(&tmp, bytes).await?;
+        tokio::fs::rename(&tmp, path).await
+    }
+    .await;
+    if r.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    Ok(r?)
 }
 
 /// Baja todos los trabajos que falten. `on_progress` se llama después de cada archivo.
