@@ -28,7 +28,7 @@ pub fn client() -> reqwest::Client {
         .expect("cliente http de Modrinth")
 }
 
-/// mod · resourcepack · shader
+/// mod · resourcepack · shader (los data packs van dentro de un mundo: ver `dir_for`)
 pub fn folder_for(kind: &str) -> Option<&'static str> {
     match kind {
         "mod" => Some("mods"),
@@ -36,6 +36,27 @@ pub fn folder_for(kind: &str) -> Option<&'static str> {
         "shader" => Some("shaderpacks"),
         _ => None,
     }
+}
+
+/// Tipos que se buscan e instalan desde Explorar.
+pub fn browsable(kind: &str) -> bool {
+    folder_for(kind).is_some() || kind == "datapack"
+}
+
+/// Carpeta donde va un contenido: `mods/`, `resourcepacks/`, `shaderpacks/` o, en un data pack,
+/// `saves/<mundo>/datapacks/` (Minecraft no tiene data packs para todos los mundos).
+fn dir_for(paths: &Paths, profile: &str, kind: &str, world: Option<&str>) -> Result<PathBuf> {
+    let game = paths.game_dir(profile);
+    if kind == "datapack" {
+        let w = world.context("Los data packs van dentro de un mundo: elegí cuál")?;
+        let w = safe_name(w)?;
+        let save = game.join("saves").join(&w);
+        if !save.is_dir() {
+            bail!("No existe el mundo «{w}»");
+        }
+        return Ok(save.join("datapacks"));
+    }
+    Ok(game.join(folder_for(kind).context("Tipo sin carpeta")?))
 }
 
 /// Qué "loader" de Modrinth corresponde a cada tipo de contenido en este perfil.
@@ -52,6 +73,7 @@ fn loaders_for(kind: &str, profile: &Profile) -> Result<Vec<String>> {
             Ok(vec![profile.loader.clone()])
         }
         "resourcepack" => Ok(vec!["minecraft".into()]),
+        "datapack" => Ok(vec!["datapack".into()]),
         "shader" => {
             if profile.loader == "vanilla" {
                 bail!("Los shaders necesitan un perfil con un cargador de mods (y el mod Iris u OptiFine)");
@@ -178,7 +200,7 @@ fn browse_facets(kind: &str, f: &BrowseFilters) -> Vec<Vec<String>> {
 
 /// Buscar en Modrinth sin atarse a un perfil (Explorar): el perfil se elige al instalar.
 pub async fn browse(client: &reqwest::Client, cache: &tokio::sync::Mutex<Cache>, query: &str, kind: &str, offset: u64, f: &BrowseFilters) -> Result<SearchPage> {
-    if folder_for(kind).is_none() {
+    if !browsable(kind) {
         bail!("Tipo de contenido no soportado: {kind}");
     }
     let facets = serde_json::to_string(&browse_facets(kind, f))?;
@@ -261,6 +283,9 @@ pub struct Item {
     /// Fecha de publicación de la versión instalada (AAAA-MM-DD).
     #[serde(default)]
     pub published: Option<String>,
+    /// Data packs: carpeta del mundo (dentro de `saves/`) donde está.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world: Option<String>,
 }
 
 fn content_file(paths: &Paths, profile: &str) -> PathBuf {
@@ -291,7 +316,7 @@ fn save(paths: &Paths, profile: &str, items: &[Item]) -> Result<()> {
 }
 
 fn item_path(paths: &Paths, profile: &str, it: &Item) -> Option<PathBuf> {
-    let dir = paths.game_dir(profile).join(folder_for(&it.kind)?);
+    let dir = dir_for(paths, profile, &it.kind, it.world.as_deref()).ok()?;
     let name = if it.enabled { it.file.clone() } else { format!("{}.disabled", it.file) };
     Some(dir.join(name))
 }
@@ -468,23 +493,47 @@ pub(crate) async fn author_of(client: &reqwest::Client, project: &str) -> Option
 }
 
 /// Instala un proyecto y sus dependencias obligatorias. Devuelve los títulos instalados.
-pub async fn install(client: &reqwest::Client, paths: &Paths, profile_id: &str, project: &str) -> Result<Vec<String>> {
-    install_many(client, paths, profile_id, vec![(project.to_string(), false)]).await
+/// Con `world`, se instala como data pack en ese mundo (y las dependencias que también son data
+/// packs; las que son mods van al perfil). Sin `world`, según el tipo del proyecto (un data pack que
+/// también se publica como mod para el cargador del perfil entra como mod).
+pub async fn install(client: &reqwest::Client, paths: &Paths, profile_id: &str, project: &str, world: Option<&str>) -> Result<Vec<String>> {
+    install_many(client, paths, profile_id, vec![(project.to_string(), None)], world).await
 }
 
-/// Cola de (proyecto, es dependencia).
+/// Si algo de la cola falla (una dependencia que no anda en este perfil), se deshace lo que se
+/// instaló en esta misma llamada: no queda un mod o data pack a medias, sin lo que necesita.
 async fn install_many(
     client: &reqwest::Client,
     paths: &Paths,
     profile_id: &str,
-    mut queue: Vec<(String, bool)>,
+    queue: Vec<(String, Option<String>)>,
+    world: Option<&str>,
+) -> Result<Vec<String>> {
+    let before: std::collections::HashSet<String> = list(paths, profile_id).into_iter().map(|i| i.project_id).collect();
+    let res = install_queue(client, paths, profile_id, queue, world).await;
+    if res.is_err() {
+        for it in list(paths, profile_id).into_iter().filter(|i| !before.contains(&i.project_id)) {
+            let _ = remove(paths, profile_id, &it.project_id);
+        }
+    }
+    res
+}
+
+/// Cola de (proyecto, título de quien lo pide si es dependencia).
+async fn install_queue(
+    client: &reqwest::Client,
+    paths: &Paths,
+    profile_id: &str,
+    mut queue: Vec<(String, Option<String>)>,
+    world: Option<&str>,
 ) -> Result<Vec<String>> {
     let profile = profiles::get(paths, profile_id)?;
     let mut items = list(paths, profile_id);
     let mut installed = Vec::new();
     let mut seen = std::collections::HashSet::new();
 
-    while let Some((pid, is_dep)) = queue.pop() {
+    while let Some((pid, parent)) = queue.pop() {
+        let is_dep = parent.is_some();
         if !seen.insert(pid.clone()) {
             continue;
         }
@@ -493,12 +542,29 @@ async fn install_many(
         if items.iter().any(|i| i.project_id == real_id) {
             continue; // ya está
         }
-        let kind = info["project_type"].as_str().unwrap_or("mod").to_string();
-        let folder = folder_for(&kind).ok_or_else(|| anyhow!("Quark todavía no instala contenido de tipo «{kind}»"))?;
         let title = info["title"].as_str().unwrap_or(&pid).to_string();
+        // Modrinth dice "mod" también en los data packs: se distinguen por sus cargadores.
+        let loaders: Vec<&str> = info["loaders"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let is_dp = loaders.contains(&"datapack");
+        let item_world = world.filter(|_| !is_dep || is_dp);
+        let kind = if item_world.is_some() { "datapack".to_string() } else { info["project_type"].as_str().unwrap_or("mod").to_string() };
+        let fits_profile = loaders.iter().any(|l| *l == profile.loader || (profile.loader == "quilt" && *l == "fabric"));
+        let need = |e: anyhow::Error| match &parent {
+            Some(p) => {
+                let msg = format!("{e:#}");
+                anyhow!("{p} necesita {title}: {}", msg.strip_prefix(&format!("{title}: ")).unwrap_or(&msg))
+            }
+            None => e,
+        };
+        if item_world.is_none() && is_dp && !fits_profile {
+            return Err(need(anyhow!("{title}: es un data pack, va dentro de un mundo. Instalalo desde Explorar y elegí el mundo.")));
+        }
+        if !browsable(&kind) {
+            bail!("Quark todavía no instala contenido de tipo «{kind}»");
+        }
+        let dest_dir = dir_for(paths, profile_id, &kind, item_world)?;
 
-        let (version, cached, filename) = pick_version(client, paths, &profile, &real_id, &kind, &title).await?;
-        let dest_dir = paths.game_dir(profile_id).join(folder);
+        let (version, cached, filename) = pick_version(client, paths, &profile, &real_id, &kind, &title).await.map_err(need)?;
         std::fs::create_dir_all(&dest_dir)?;
         std::fs::copy(&cached, dest_dir.join(&filename))?;
 
@@ -514,10 +580,11 @@ async fn install_many(
             dependency: is_dep,
             author: author_of(client, &real_id).await,
             published: date_of(&version),
+            world: item_world.map(String::from),
         });
         save(paths, profile_id, &items)?;
+        queue.extend(missing_deps(&version, &items).into_iter().map(|d| (d, Some(title.clone()))));
         installed.push(title);
-        queue.extend(missing_deps(&version, &items).into_iter().map(|d| (d, true)));
     }
     Ok(installed)
 }
@@ -546,9 +613,19 @@ async fn bulk(client: &reqwest::Client, endpoint: &str, ids: &[String]) -> Resul
 /// Los que Modrinth no conoce quedan en disco (el juego los carga igual) pero no se listan.
 pub async fn adopt(client: &reqwest::Client, paths: &Paths, profile_id: &str) -> Result<usize> {
     let known: std::collections::HashSet<String> = list(paths, profile_id).into_iter().map(|i| i.file).collect();
-    let mut by_hash: HashMap<String, (String, String, bool)> = HashMap::new(); // sha1 → (tipo, archivo, activo)
-    for (folder, kind) in [("mods", "mod"), ("resourcepacks", "resourcepack"), ("shaderpacks", "shader")] {
-        let Ok(rd) = std::fs::read_dir(paths.game_dir(profile_id).join(folder)) else { continue };
+    // sha1 → (tipo, archivo, activo, mundo)
+    let mut by_hash: HashMap<String, (String, String, bool, Option<String>)> = HashMap::new();
+    let game = paths.game_dir(profile_id);
+    let mut dirs: Vec<(PathBuf, &str, Option<String>)> =
+        [("mods", "mod"), ("resourcepacks", "resourcepack"), ("shaderpacks", "shader")].into_iter().map(|(f, k)| (game.join(f), k, None)).collect();
+    // Los data packs de cada mundo.
+    if let Ok(rd) = std::fs::read_dir(game.join("saves")) {
+        for e in rd.flatten().filter(|e| e.path().join("datapacks").is_dir()) {
+            dirs.push((e.path().join("datapacks"), "datapack", Some(e.file_name().to_string_lossy().into_owned())));
+        }
+    }
+    for (dir, kind, world) in dirs {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
         for e in rd.flatten() {
             if !e.file_type().is_ok_and(|t| t.is_file()) {
                 continue;
@@ -564,7 +641,7 @@ pub async fn adopt(client: &reqwest::Client, paths: &Paths, profile_id: &str) ->
                 continue;
             }
             let Ok(bytes) = std::fs::read(e.path()) else { continue };
-            by_hash.insert(download::sha1_hex(&bytes), (kind.to_string(), file, enabled));
+            by_hash.insert(download::sha1_hex(&bytes), (kind.to_string(), file, enabled, world.clone()));
         }
     }
     if by_hash.is_empty() {
@@ -582,7 +659,7 @@ pub async fn adopt(client: &reqwest::Client, paths: &Paths, profile_id: &str) ->
         .await?;
     let mut items = Vec::new();
     for (hash, v) in found {
-        let (Some((kind, file, enabled)), Some(project_id), Some(version_id)) = (by_hash.get(&hash), v["project_id"].as_str(), v["id"].as_str()) else { continue };
+        let (Some((kind, file, enabled, world)), Some(project_id), Some(version_id)) = (by_hash.get(&hash), v["project_id"].as_str(), v["id"].as_str()) else { continue };
         items.push(Item {
             project_id: project_id.into(),
             version_id: version_id.into(),
@@ -595,13 +672,16 @@ pub async fn adopt(client: &reqwest::Client, paths: &Paths, profile_id: &str) ->
             dependency: false,
             author: None,
             published: None,
+            world: world.clone(),
         });
     }
-    let n = items.len();
-    if n > 0 {
-        add_items(paths, profile_id, items)?;
+    if items.is_empty() {
+        return Ok(0);
     }
-    Ok(n)
+    // Lo que de verdad se sumó (un proyecto que está como mod y como data pack cuenta una vez).
+    let before = list(paths, profile_id).len();
+    add_items(paths, profile_id, items)?;
+    Ok(list(paths, profile_id).len() - before)
 }
 
 pub async fn enrich(client: &reqwest::Client, paths: &Paths, profile_id: &str) -> Result<Vec<Item>> {
@@ -734,8 +814,7 @@ pub async fn set_version(client: &reqwest::Client, paths: &Paths, profile_id: &s
         bail!("Esa versión es de otro proyecto");
     }
     let old = items[pos].clone();
-    let folder = folder_for(&old.kind).context("Tipo sin carpeta")?;
-    let dir = paths.game_dir(profile_id).join(folder);
+    let dir = dir_for(paths, profile_id, &old.kind, old.world.as_deref())?;
     let (cached, filename) = fetch_cached(client, paths, &version).await.map_err(|e| anyhow!("{}: {e:#}", old.title))?;
 
     let warning = if old.kind == "mod" {
@@ -772,7 +851,7 @@ pub async fn set_version(client: &reqwest::Client, paths: &Paths, profile_id: &s
     let added = if deps.is_empty() {
         Vec::new()
     } else {
-        install_many(client, paths, profile_id, deps.into_iter().map(|d| (d, true)).collect()).await?
+        install_many(client, paths, profile_id, deps.into_iter().map(|d| (d, Some(old.title.clone()))).collect(), old.world.as_deref()).await?
     };
     Ok(SetResult { added, warning })
 }
@@ -860,7 +939,7 @@ pub async fn check_updates(client: &reqwest::Client, paths: &Paths, profile_id: 
     let mut out = Vec::new();
     let mut complete = true;
 
-    for kind in ["mod", "resourcepack", "shader"] {
+    for kind in ["mod", "resourcepack", "shader", "datapack"] {
         let Ok(loaders) = loaders_for(kind, &profile) else { continue };
         let mut by_hash: HashMap<String, &Item> = HashMap::new();
         for it in items.iter().filter(|i| i.kind == kind) {
@@ -962,7 +1041,7 @@ mod tests {
     fn item(pid: &str, vid: &str) -> Item {
         Item {
             project_id: pid.into(), version_id: vid.into(), title: pid.into(), version_number: "1".into(), kind: "mod".into(),
-            file: format!("{pid}.jar"), icon_url: None, enabled: true, dependency: false, author: None, published: None,
+            file: format!("{pid}.jar"), icon_url: None, enabled: true, dependency: false, author: None, published: None, world: None,
         }
     }
     fn upd(pid: &str, from: &str) -> Update {
@@ -1004,7 +1083,31 @@ mod tests {
         assert_eq!(got.len(), 5);
         assert_eq!(got[2], vec!["categories:512x+".to_string()]);
         assert_eq!(got[4], vec!["categories:quilt".to_string(), "categories:fabric".to_string()]);
-        // En shaders el cargador no filtra.
+        // En shaders y data packs el cargador no filtra.
         assert_eq!(browse_facets("shader", &f).len(), 4);
+        assert_eq!(browse_facets("datapack", &f)[0], vec!["project_type:datapack".to_string()]);
+        assert_eq!(browse_facets("datapack", &f).len(), 4);
+    }
+
+    #[test]
+    fn data_packs_van_en_un_mundo() {
+        let dir = std::env::temp_dir().join(format!("quark-dp-{}", profiles::now_ms()));
+        let paths = Paths::new(dir.clone());
+        std::fs::create_dir_all(paths.game_dir("p").join("saves").join("Mi mundo")).unwrap();
+        let got = dir_for(&paths, "p", "datapack", Some("Mi mundo")).unwrap();
+        assert_eq!(got, paths.game_dir("p").join("saves").join("Mi mundo").join("datapacks"));
+        assert!(dir_for(&paths, "p", "datapack", None).is_err());
+        assert!(dir_for(&paths, "p", "datapack", Some("No existe")).is_err());
+        // Sin salir de saves/.
+        assert!(dir_for(&paths, "p", "datapack", Some("..")).is_err());
+        assert_eq!(dir_for(&paths, "p", "mod", None).unwrap(), paths.game_dir("p").join("mods"));
+        let mut it = Item {
+            project_id: "x".into(), version_id: "v".into(), title: "X".into(), version_number: "1".into(), kind: "datapack".into(),
+            file: "x.zip".into(), icon_url: None, enabled: false, dependency: false, author: None, published: None, world: Some("Mi mundo".into()),
+        };
+        assert_eq!(item_path(&paths, "p", &it).unwrap(), got.join("x.zip.disabled"));
+        it.world = Some("Borrado".into());
+        assert!(item_path(&paths, "p", &it).is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

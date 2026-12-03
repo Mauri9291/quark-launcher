@@ -268,7 +268,7 @@ export interface AuthStep {
   state: "active" | "done" | "error" | "waiting";
 }
 
-export type ContentKind = "mod" | "resourcepack" | "shader";
+export type ContentKind = "mod" | "resourcepack" | "shader" | "datapack";
 
 export interface Hit {
   projectId: string;
@@ -300,6 +300,8 @@ export interface ContentItem {
   dependency: boolean;
   author: string | null;
   published: string | null;
+  /** Data packs: carpeta del mundo (dentro de saves/). */
+  world?: string;
 }
 
 export interface VersionOpt {
@@ -431,8 +433,9 @@ export const api = {
     (await b).invoke<SearchPage>("modrinth_browse", { query, kind, offset, filters }),
   /** Con qué versiones de Minecraft anda un proyecto, por cargador. */
   modrinthCompat: async (projectId: string) => (await b).invoke<Record<string, string[]>>("modrinth_compat", { projectId }),
-  modrinthInstall: async (profileId: string, projectId: string) =>
-    (await b).invoke<string[]>("modrinth_install", { profileId, projectId }),
+  /** `world`: como data pack en ese mundo (carpeta dentro de saves/). */
+  modrinthInstall: async (profileId: string, projectId: string, world: string | null = null) =>
+    (await b).invoke<string[]>("modrinth_install", { profileId, projectId, world }),
   contentList: async (profileId: string) => (await b).invoke<ContentItem[]>("content_list", { profileId }),
   contentRemove: async (profileId: string, projectId: string) =>
     (await b).invoke<void>("content_remove", { profileId, projectId }),

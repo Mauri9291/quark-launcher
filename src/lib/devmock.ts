@@ -308,21 +308,26 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "modrinth_browse": {
       const q = String(args.query ?? "").toLowerCase();
       const f = (args.filters ?? {}) as { categories?: string[] };
-      const hits = SAMPLE.filter((h) => (!q || h.title.toLowerCase().includes(q)) && (f.categories ?? []).every((c) => h.categories.includes(c)));
+      let hits = SAMPLE.filter((h) => (!q || h.title.toLowerCase().includes(q)) && (f.categories ?? []).every((c) => h.categories.includes(c)));
+      // Data packs: el primero es "puro" (solo va dentro de un mundo); el resto también sale como mod.
+      if (args.kind === "datapack") hits = [{ ...hits[0], projectId: "dp-pure", title: "Más aldeas", slug: "mas-aldeas" }, ...hits.slice(1)];
       return { hits, total: hits.length, offset: 0 } as T;
     }
     case "modrinth_compat":
       await wait(300);
+      if (args.projectId === "dp-pure") return { datapack: ["1.21.10", "1.21.1", "1.20.1"] } as T;
       // Para probar: anda en Fabric y Quilt de 1.21.x y en NeoForge 1.21.1.
-      return { fabric: ["1.21.10", "1.21.8", "1.21.1"], quilt: ["1.21.1"], neoforge: ["1.21.1"], iris: ["1.21.10", "1.21.1"] } as T;
+      // Como data pack, en 1.21.10, 1.21.1 y 1.20.1.
+      return { fabric: ["1.21.10", "1.21.8", "1.21.1"], quilt: ["1.21.1"], neoforge: ["1.21.1"], iris: ["1.21.10", "1.21.1"], datapack: ["1.21.10", "1.21.1", "1.20.1"] } as T;
     case "modrinth_install": {
       await wait(800);
       const pid = String(args.profileId);
-      const h = SAMPLE.find((x) => x.projectId === args.projectId)!;
+      const h = args.projectId === "dp-pure" ? { ...SAMPLE[0], projectId: "dp-pure", title: "Más aldeas", slug: "mas-aldeas" } : SAMPLE.find((x) => x.projectId === args.projectId)!;
       const list = content.get(pid) ?? [];
+      const world = args.world ? String(args.world) : undefined;
       const add = (x: Hit, dependency: boolean) =>
         !list.some((i) => i.projectId === x.projectId) &&
-        list.push({ projectId: x.projectId, versionId: "v1", title: x.title, versionNumber: "1.0.0", kind: "mod", file: `${x.slug}.jar`, iconUrl: null, enabled: true, dependency, author: x.author, published: "2026-11-20" });
+        list.push({ projectId: x.projectId, versionId: "v1", title: x.title, versionNumber: "1.0.0", kind: world ? "datapack" : "mod", file: world ? `${x.slug}.zip` : `${x.slug}.jar`, iconUrl: null, enabled: true, dependency, author: x.author, published: "2026-11-20", world });
       add(h, false);
       if (h.slug === "modmenu") add(SAMPLE[4], true);
       content.set(pid, list);

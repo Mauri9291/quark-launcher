@@ -13,7 +13,7 @@ async fn main() -> anyhow::Result<()> {
     let p = profiles::create(&paths, &format!("prueba compat {mc}"), &mc, "fabric", Some(lv))?;
 
     let r = async {
-        let done = modrinth::install(&mr, &paths, &p.id, "iris").await?;
+        let done = modrinth::install(&mr, &paths, &p.id, "iris", None).await?;
         println!("Instalado: {done:?}");
         for it in modrinth::list(&paths, &p.id) {
             println!("  {} {} · autor {:?} · publicada {:?}", it.title, it.version_number, it.author, it.published);

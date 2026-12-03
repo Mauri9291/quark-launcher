@@ -1061,9 +1061,9 @@ pub async fn modrinth_compat(state: State<'_, AppState>, project_id: String) -> 
 }
 
 #[tauri::command]
-pub async fn modrinth_install(state: State<'_, AppState>, profile_id: String, project_id: String) -> Res<Vec<String>> {
+pub async fn modrinth_install(state: State<'_, AppState>, profile_id: String, project_id: String, world: Option<String>) -> Res<Vec<String>> {
     idle(&state, &profile_id)?;
-    modrinth::install(&state.modrinth, &state.paths, &profile_id, &project_id).await.map_err(err)
+    modrinth::install(&state.modrinth, &state.paths, &profile_id, &project_id, world.as_deref()).await.map_err(err)
 }
 
 #[tauri::command]

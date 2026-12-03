@@ -39,7 +39,7 @@ async fn main() -> anyhow::Result<()> {
     eprintln!("Perfil {} · {loader} {}", p.id, lv.unwrap_or_default());
     let mr = modrinth::client();
     for proj in args.iter().skip(1) {
-        let done = modrinth::install(&mr, &paths, &p.id, proj).await?;
+        let done = modrinth::install(&mr, &paths, &p.id, proj, None).await?;
         eprintln!("Modrinth «{proj}»: instalado {done:?}");
     }
     let t0 = std::time::Instant::now();

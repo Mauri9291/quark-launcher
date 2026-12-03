@@ -14,12 +14,13 @@
     { key: "mod", label: "Mods" },
     { key: "resourcepack", label: "Resource packs" },
     { key: "shader", label: "Shaders" },
+    { key: "datapack", label: "Data packs" },
   ];
 
   // Categorías de Modrinth (`/v2/tag/category`) por tipo y grupo, con nombre en español.
   type Group = { head: () => string; items: [string, () => string][] };
-  const CATS: Record<ContentKind, Group[]> = {
-    mod: [{ head: () => t("Categorías", "Categories"), items: [
+  // Los data packs usan las mismas categorías que los mods.
+  const MOD_CATS: Group[] = [{ head: () => t("Categorías", "Categories"), items: [
       ["adventure", () => t("Aventura", "Adventure")], ["decoration", () => t("Decoración", "Decoration")], ["economy", () => t("Economía", "Economy")],
       ["equipment", () => t("Equipamiento", "Equipment")], ["food", () => t("Comida", "Food")], ["game-mechanics", () => t("Mecánicas", "Game mechanics")],
       ["library", () => t("Librería", "Library")], ["magic", () => t("Magia", "Magic")], ["management", () => t("Gestión", "Management")],
@@ -27,7 +28,10 @@
       ["social", () => "Social"], ["storage", () => t("Almacenamiento", "Storage")], ["technology", () => t("Tecnología", "Technology")],
       ["transportation", () => t("Transporte", "Transportation")], ["utility", () => t("Utilidad", "Utility")], ["worldgen", () => t("Generación de mundo", "World generation")],
       ["cursed", () => t("Maldito", "Cursed")],
-    ] }],
+    ] }];
+  const CATS: Record<ContentKind, Group[]> = {
+    mod: MOD_CATS,
+    datapack: MOD_CATS,
     resourcepack: [
       { head: () => t("Categorías", "Categories"), items: [
         ["vanilla-like", () => t("Estilo vanilla", "Vanilla-like")], ["realistic", () => t("Realista", "Realistic")], ["simplistic", () => t("Simple", "Simplistic")],

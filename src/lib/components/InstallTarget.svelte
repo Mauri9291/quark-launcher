@@ -3,9 +3,11 @@
   // "¿Dónde lo instalo?": al instalar algo desde Explorar se elige el perfil. Arriba los perfiles
   // compatibles (misma versión de Minecraft y cargador que publica el proyecto), abajo un perfil
   // nuevo armado para eso, y al final los que no sirven, con el motivo.
+  // Data packs: si el proyecto también sale como mod para el cargador del perfil, entra como mod
+  // (anda en todos los mundos); si no, va dentro de un mundo que se elige en la fila.
   import Icon from "./Icon.svelte";
   import ProfileIcon from "./ProfileIcon.svelte";
-  import { api, IRIS_ID, irisState, type ContentKind, type Hit, type Profile } from "$lib/api";
+  import { api, IRIS_ID, irisState, type ContentKind, type Hit, type Profile, type World } from "$lib/api";
   import { LOADER_NAMES, loaderLabel, store } from "$lib/store.svelte";
   import { onMount } from "svelte";
 
@@ -22,7 +24,11 @@
   let compat = $state<Record<string, string[]> | null>(null);
   let error = $state<string | null>(null);
   /** Perfil → "missing" | "off" | "ok" de Iris, y si el proyecto ya está. */
-  let pstate = $state<Record<string, { has: boolean; iris: "ok" | "off" | "missing" }>>({});
+  let pstate = $state<Record<string, { has: boolean; iris: "ok" | "off" | "missing"; world?: string }>>({});
+  /** Data packs: mundos de cada perfil y el elegido. */
+  let worlds = $state<Record<string, World[]>>({});
+  let worldPick = $state<Record<string, string>>({});
+  let worldMenu = $state<string | null>(null);
   let busy = $state<Record<string, boolean>>({});
   let done = $state<Record<string, string>>({});
   let showOff = $state(false);
@@ -34,7 +40,17 @@
     store.loadManifest();
     api.modrinthCompat(hit.projectId).then((c) => (compat = c), (e) => (error = String(e)));
     for (const p of store.profiles) {
-      api.contentList(p.id).then((list) => (pstate[p.id] = { has: list.some((i) => i.projectId === hit.projectId), iris: irisState(list) })).catch(() => {});
+      api.contentList(p.id).then((list) => {
+        const it = list.find((i) => i.projectId === hit.projectId);
+        pstate[p.id] = { has: !!it, iris: irisState(list), world: it?.world };
+      }).catch(() => {});
+      if (kind === "datapack") {
+        api.worldsList(p.id).then((v) => {
+          const ws = [...v.worlds].sort((a, b) => b.lastPlayed - a.lastPlayed);
+          worlds[p.id] = ws;
+          if (ws.length) worldPick[p.id] = ws[0].folder;
+        }).catch(() => (worlds[p.id] = []));
+      }
     }
   });
 
@@ -43,12 +59,25 @@
     if (!compat) return [];
     if (kind === "resourcepack") return Object.values(compat).flat();
     if (kind === "shader") return SHADER_LOADERS.flatMap((l) => compat![l] ?? []);
-    // Quilt carga también los mods de Fabric.
+    // Mods (y data packs que salen como mod). Quilt carga también los mods de Fabric.
+    if (loader === "vanilla") return [];
     return loader === "quilt" ? [...(compat.quilt ?? []), ...(compat.fabric ?? [])] : (compat[loader] ?? []);
   }
 
+  /** Data pack que entra como mod en este perfil (anda en todos los mundos). */
+  const asMod = (p: Profile) => kind === "datapack" && versionsFor(p.loader).includes(p.mcVersion);
+  /** Data pack que va dentro de un mundo. */
+  const inWorld = (p: Profile) => kind === "datapack" && !asMod(p);
+  const worldName = (p: Profile, folder?: string) => worlds[p.id]?.find((w) => w.folder === folder)?.name ?? folder ?? "";
+
   /** Por qué no sirve un perfil (null = sirve). */
   function reason(p: Profile): string | null {
+    if (kind === "datapack") {
+      if (asMod(p)) return null;
+      if (!(compat?.datapack ?? []).includes(p.mcVersion)) return t(`No hay versión para Minecraft ${p.mcVersion}`, `No version for Minecraft ${p.mcVersion}`);
+      if (worlds[p.id]?.length === 0) return t("Todavía no tiene mundos: entrá al juego y creá uno", "No worlds yet: play and create one");
+      return null;
+    }
     if (kind !== "resourcepack" && p.loader === "vanilla") return t("Es Vanilla: necesita un cargador de mods", "It’s Vanilla: needs a mod loader");
     if (kind === "mod" && versionsFor(p.loader).length === 0) return t(`No hay versión para ${LOADER_NAMES[p.loader] ?? p.loader}`, `No version for ${LOADER_NAMES[p.loader] ?? p.loader}`);
     if (!versionsFor(p.loader).includes(p.mcVersion)) return t(`No hay versión para Minecraft ${p.mcVersion}`, `No version for Minecraft ${p.mcVersion}`);
@@ -64,6 +93,7 @@
   const suggestion = $derived.by(() => {
     if (!compat || !store.manifest) return null;
     const releases = store.manifest.versions.filter((v) => v.kind === "release").map((v) => v.id);
+    // Un perfil nuevo no tiene mundos: para un data pack solo sirve si también sale como mod.
     const loaders = kind === "resourcepack" ? ["vanilla"] : kind === "shader" ? ["fabric"] : [preferLoader, "fabric", "neoforge", "forge", "quilt"].filter((l): l is string => !!l);
     for (const l of loaders) {
       const vs = versionsFor(l);
@@ -83,10 +113,12 @@
         if (s?.iris === "off") await api.contentToggle(p.id, IRIS_ID, true);
         else extra.push(...(await api.modrinthInstall(p.id, IRIS_ID)));
       }
-      const got = await api.modrinthInstall(p.id, hit.projectId);
+      const world = inWorld(p) ? worldPick[p.id] : null;
+      if (inWorld(p) && !world) throw t("Elegí un mundo", "Pick a world");
+      const got = await api.modrinthInstall(p.id, hit.projectId, world);
       const others = [...extra, ...got].filter((x) => x !== hit.title);
-      done[p.id] = others.length ? t(`Instalado, con ${others.join(", ")}`, `Installed, with ${others.join(", ")}`) : t("Instalado", "Installed");
-      pstate[p.id] = { has: true, iris: kind === "shader" ? "ok" : (s?.iris ?? "missing") };
+      done[p.id] = world ? t(`Instalado en ${worldName(p, world)}`, `Installed in ${worldName(p, world)}`) : others.length ? t(`Instalado, con ${others.join(", ")}`, `Installed, with ${others.join(", ")}`) : t("Instalado", "Installed");
+      pstate[p.id] = { has: true, iris: kind === "shader" ? "ok" : (s?.iris ?? "missing"), world: world ?? undefined };
     } catch (e) {
       store.banner = { kind: "warn", text: String(e) };
     } finally {
@@ -111,11 +143,13 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape") onclose();
+    if (e.key !== "Escape") return;
+    if (worldMenu) worldMenu = null;
+    else onclose();
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onclick={(e) => worldMenu && !(e.target as Element).closest(".wsel") && (worldMenu = null)} />
 
 <div class="h-modal-back" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div class="h-modal it" role="dialog" aria-modal="true" aria-labelledby="it-title">
@@ -140,16 +174,34 @@
             <ProfileIcon {p} size={34} radius={9} />
             <div class="pmeta">
               <span class="pname">{p.name}{#if p.id === contextId}<span class="here">{t("desde acá", "from here")}</span>{/if}</span>
-              <span class="psub">{p.mcVersion} · {loaderLabel(p)}{#if kind === "shader" && p.loader !== "forge" && s && s.iris !== "ok"} · {t("se instala Iris también", "Iris gets installed too")}{/if}</span>
+              <span class="psub">{p.mcVersion} · {loaderLabel(p)}{#if kind === "shader" && p.loader !== "forge" && s && s.iris !== "ok"} · {t("se instala Iris también", "Iris gets installed too")}{/if}{#if asMod(p)} · {t("como mod, anda en todos los mundos", "as a mod, works in every world")}{/if}</span>
             </div>
             {#if done[p.id]}
               <span class="ok"><Icon name="check" size={13} />{done[p.id]}</span>
             {:else if s?.has}
-              <span class="h-chip">{t("Ya está", "Already there")}</span>
+              <span class="h-chip">{s.world ? t(`Ya está en ${worldName(p, s.world)}`, `Already in ${worldName(p, s.world)}`) : t("Ya está", "Already there")}</span>
             {:else}
+              <span class="act">
+              {#if inWorld(p)}
+                <div class="h-select compact wsel">
+                  <button class="h-select-btn" class:open={worldMenu === p.id} disabled={!worlds[p.id]} onclick={() => (worldMenu = worldMenu === p.id ? null : p.id)} title={t("Mundo donde va el data pack", "World the data pack goes in")}>
+                    <span class="wtxt">{worlds[p.id] ? worldName(p, worldPick[p.id]) : t("Mundos…", "Worlds…")}</span><span class="h-select-chev"><Icon name="chev" size={12} /></span>
+                  </button>
+                  {#if worldMenu === p.id}
+                    <div class="h-select-menu wmenu" role="listbox">
+                      {#each worlds[p.id] ?? [] as w (w.folder)}
+                        <button class="h-select-opt" class:active={w.folder === worldPick[p.id]} role="option" aria-selected={w.folder === worldPick[p.id]} onclick={() => { worldPick[p.id] = w.folder; worldMenu = null; }}>
+                          <span>{w.name}</span>{#if w.folder === worldPick[p.id]}<Icon name="check" size={13} />{:else}<span></span>{/if}
+                        </button>
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
               <button class="btn-txt" disabled={busy[p.id] || store.task(p.id).state !== "stopped"} onclick={() => installTo(p)}>
                 <Icon name="download" size={13} stroke={2} />{busy[p.id] ? t("Instalando…", "Installing…") : t("Instalar", "Install")}
               </button>
+              </span>
             {/if}
           </div>
         {:else}
@@ -165,6 +217,10 @@
             </div>
             <button class="btn-txt" disabled={creating} onclick={createAndInstall}><Icon name="plus" size={13} stroke={2} />{creating ? t("Creando…", "Creating…") : t("Crear e instalar", "Create and install")}</button>
           </div>
+        {/if}
+
+        {#if kind === "datapack" && !suggestion}
+          <p class="sub none">{t("Un perfil nuevo no sirve todavía: los data packs van dentro de un mundo, y un perfil nuevo no tiene. Creá el perfil, entrá al juego, armá un mundo y volvé.", "A new profile won’t do yet: data packs go inside a world, and a new profile has none. Create the profile, play, make a world and come back.")}</p>
         {/if}
 
         {#if misfits.length}
@@ -210,5 +266,11 @@
   .more:hover { color: var(--text); }
   .none { padding: 6px 8px; }
   .err { color: var(--signal-danger-text); font-size: 12.5px; }
+  .act { display: flex; align-items: center; gap: 8px; }
+  .wsel { position: relative; width: 150px; }
+  .wsel .h-select-btn { width: 100%; justify-content: space-between; }
+  .wtxt { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .wmenu { left: 0; right: auto; min-width: 100%; width: max-content; max-width: 240px; max-height: 220px; overflow-y: auto; z-index: 40; }
+  .wmenu .h-select-opt { display: grid; grid-template-columns: 1fr 14px; gap: 10px; font-size: 12.5px; }
   .btn-txt:disabled { opacity: .5; cursor: default; }
 </style>

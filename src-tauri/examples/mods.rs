@@ -16,7 +16,7 @@ async fn main() -> anyhow::Result<()> {
     let lv = fabric::latest_loader(&http, &mc).await?;
     let p = profiles::create(&paths, &format!("prueba mods {mc}"), &mc, "fabric", Some(lv))?;
     let result = async {
-        let done = modrinth::install(&mr, &paths, &p.id, &project).await?;
+        let done = modrinth::install(&mr, &paths, &p.id, &project, None).await?;
         let it = modrinth::list(&paths, &p.id).into_iter().find(|i| !i.dependency).unwrap();
         println!("Instalado {done:?} · versión {}", it.version_number);
 

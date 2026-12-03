@@ -10,24 +10,28 @@
   // `locked`: el perfil instala o juega; el backend rechaza cambios, así que se apagan acá.
   let { p, kind = $bindable("mod"), locked = false }: { p: Profile; kind?: ContentKind; locked?: boolean } = $props();
 
-  const KIND_LABEL: Record<string, string> = { mod: "Mod", resourcepack: "Resource pack", shader: "Shader" };
+  const KIND_LABEL: Record<string, string> = { mod: "Mod", resourcepack: "Resource pack", shader: "Shader", datapack: "Data pack" };
   const KIND_TABS: { key: ContentKind; label: string }[] = [
     { key: "mod", label: "Mods" },
     { key: "resourcepack", label: "Resource packs" },
     { key: "shader", label: "Shaders" },
+    { key: "datapack", label: "Data packs" },
   ];
-  // Vanilla solo admite resource packs.
-  const tabs = $derived(p.loader === "vanilla" ? KIND_TABS.filter((t) => t.key === "resourcepack") : KIND_TABS);
+  // Vanilla solo admite resource packs y data packs.
+  const tabs = $derived(p.loader === "vanilla" ? KIND_TABS.filter((t) => t.key === "resourcepack" || t.key === "datapack") : KIND_TABS);
   const EMPTY: Record<ContentKind, string> = {
     get mod() { return t("Todavía no tiene mods. Buscalos en Explorar: las dependencias se instalan solas.", "No mods yet. Find them in Explore: dependencies install by themselves."); },
     get resourcepack() { return t("Todavía no tiene resource packs.", "No resource packs yet."); },
     get shader() { return t("Todavía no tiene shaders.", "No shaders yet."); },
+    get datapack() { return t("Todavía no tiene data packs. Van dentro de un mundo: al instalar uno desde Explorar elegís cuál.", "No data packs yet. They go inside a world: you pick which one when installing from Explore."); },
   };
   const count = (k: ContentKind) => items.filter((i) => i.kind === k).length;
   const pendingOf = (k: ContentKind) => (updates ? items.filter((i) => i.kind === k && updates![i.projectId] && !updates![i.projectId].blocked).length : 0);
   const CHANNEL: Record<string, string> = { beta: "Beta", get alpha() { return t("Alfa", "Alpha"); } };
 
   let items = $state<ContentItem[]>([]);
+  /** Carpeta del mundo → nombre en el juego (para los data packs). */
+  let worldNames = $state<Record<string, string>>({});
   let updates = $state<Record<string, ContentUpdate> | null>(null);
   let checking = $state(false);
   let busy = $state<Record<string, boolean>>({});
@@ -90,6 +94,9 @@
 
   async function load(first = false) {
     items = await api.contentList(p.id);
+    if (items.some((i) => i.world)) {
+      api.worldsList(p.id).then((v) => (worldNames = Object.fromEntries(v.worlds.map((w) => [w.folder, w.name])))).catch(() => {});
+    }
     // Al abrir el perfil: la primera pestaña que tenga algo (o la única, en Vanilla).
     if (first || !tabs.some((t) => t.key === kind)) kind = tabs.find((t) => count(t.key) > 0)?.key ?? tabs[0].key;
     // Siempre (no mientras instala: el modpack todavía está escribiendo content.json):
@@ -298,7 +305,7 @@
 {#if ofKind.length === 0}
   {#if note}<p class="note">{note}</p>{/if}
   <p class="sub">
-    {p.loader === "vanilla" ? t("Este perfil es Vanilla: se le pueden agregar resource packs. Para mods y shaders, creá un perfil con un cargador de mods (Fabric, Quilt, Forge o NeoForge).", "This profile is Vanilla: you can add resource packs. For mods and shaders, create a profile with a mod loader (Fabric, Quilt, Forge or NeoForge).") : EMPTY[kind]}
+    {p.loader === "vanilla" && kind === "resourcepack" ? t("Este perfil es Vanilla: se le pueden agregar resource packs y data packs. Para mods y shaders, creá un perfil con un cargador de mods (Fabric, Quilt, Forge o NeoForge).", "This profile is Vanilla: you can add resource packs and data packs. For mods and shaders, create a profile with a mod loader (Fabric, Quilt, Forge or NeoForge).") : EMPTY[kind]}
   </p>
 {:else}
   <!-- Con la comprobación automática, "todo al día" lo dice el "Revisado hace…" de arriba. -->
@@ -333,6 +340,7 @@
         <div class="mname">
           <div class="t">
             <span>{it.title}</span>
+            {#if it.world}{@const wn = worldNames[it.world] ?? it.world}<span class="wchip" title={t(`Está en el mundo «${wn}»`, `It’s in the world “${wn}”`)}>{wn}</span>{/if}
             <button class="web" title={t("Ver en Modrinth", "View on Modrinth")} aria-label={t(`Ver ${it.title} en Modrinth`, `View ${it.title} on Modrinth`)} onclick={() => api.openModrinth(it.projectId)}><Icon name="external" size={12} /></button>
           </div>
           {#if up?.blocked}
@@ -430,6 +438,7 @@
   .mod:hover .web, .web:focus-visible { opacity: 1; }
   .web:hover { color: var(--accent-text); background: rgba(255,255,255,.06); }
   .small { font-size: 11px; font-weight: 400; }
+  .t .wchip { flex: none; max-width: 140px; font-size: 10px; font-weight: 600; padding: 1px 7px; border-radius: var(--r-pill); color: var(--muted); background: rgba(255,255,255,.05); border: 1px solid var(--line-soft); }
   .mod-up { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--accent-text); padding: 0; align-self: flex-start; white-space: nowrap; max-width: 100%; overflow: hidden; }
   .mod-up .h-led, .mod-up .chan { flex: none; }
   .mod-up:hover:not(:disabled) { text-decoration: underline; }
