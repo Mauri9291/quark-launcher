@@ -18,7 +18,22 @@
   let importing = $state(false);
   let importError = $state<string | null>(null);
 
-  const SOURCES: Record<ImportFound["source"], string> = { prism: "Prism Launcher", modrinth: "Modrinth App", curseforge: "CurseForge" };
+  const SOURCES: Record<ImportFound["source"], string> = { prism: "Prism Launcher", multimc: "MultiMC", modrinth: "Modrinth App", curseforge: "CurseForge" };
+
+  // Elegir la carpeta a mano: Prism portable, MultiMC, una instancia suelta… Queda recordada.
+  let picking = $state(false);
+  async function pickFolder() {
+    picking = true;
+    error = null;
+    try {
+      const f = await api.importPickFolder();
+      if (f) found = f;
+    } catch (e) {
+      store.banner = { kind: "warn", text: String(e) };
+    } finally {
+      picking = false;
+    }
+  }
 
   function scan() {
     found = null;
@@ -79,7 +94,10 @@
   <button class="h-ghost-icon" aria-label={t("Cerrar", "Close")} onclick={onclose}><Icon name="close" size={14} /></button>
 </div>
 
-<p class="sub lead">{t("Perfiles de Prism Launcher, la Modrinth App y CurseForge de esta PC. Se copian a Quark con su versión, cargador, mods y mundos: el original queda como estaba.", "Profiles from Prism Launcher, the Modrinth App and CurseForge on this PC. They’re copied into Quark with their version, loader, mods and worlds: the original stays as it was.")}</p>
+<div class="leadrow">
+  <p class="sub lead">{t("Perfiles de Prism Launcher, MultiMC, la Modrinth App y CurseForge de esta PC. Se copian a Quark con su versión, cargador, mods y mundos: el original queda como estaba.", "Profiles from Prism Launcher, MultiMC, the Modrinth App and CurseForge on this PC. They’re copied into Quark with their version, loader, mods and worlds: the original stays as it was.")}</p>
+  <button class="btn-txt pick" disabled={picking} title={t("Si el launcher es portable o está en otra carpeta", "If the launcher is portable or in another folder")} onclick={pickFolder}><Icon name="folder" size={13} />{picking ? t("Eligiendo…", "Picking…") : t("Elegir carpeta…", "Choose folder…")}</button>
+</div>
 
 <div class="list">
   {#if error}
@@ -92,8 +110,11 @@
   {:else if found.length === 0}
     <div class="state">
       <span class="h-ghost-icon static"><Icon name="download" size={20} /></span>
-      <p class="sub">{t("No encontré perfiles de Prism Launcher, la Modrinth App ni CurseForge en esta PC.", "No Prism Launcher, Modrinth App or CurseForge profiles found on this PC.")}</p>
-      <button class="btn-txt" onclick={scan}><Icon name="refresh" size={13} />{t("Buscar de nuevo", "Search again")}</button>
+      <p class="sub">{t("No encontré perfiles de Prism Launcher, MultiMC, la Modrinth App ni CurseForge en esta PC. Si tu launcher es portable, elegí su carpeta.", "No Prism Launcher, MultiMC, Modrinth App or CurseForge profiles found on this PC. If your launcher is portable, choose its folder.")}</p>
+      <div class="row-btns">
+        <button class="btn-txt" disabled={picking} onclick={pickFolder}><Icon name="folder" size={13} />{t("Elegir carpeta…", "Choose folder…")}</button>
+        <button class="btn-txt" onclick={scan}><Icon name="refresh" size={13} />{t("Buscar de nuevo", "Search again")}</button>
+      </div>
     </div>
   {:else}
     {#each found as f (f.gameDir)}
@@ -149,7 +170,10 @@
 
 <style>
   .head-l { display: flex; align-items: center; gap: 10px; }
-  .lead { margin: -6px 0 0; font-size: 12.5px; line-height: 1.45; }
+  .leadrow { display: flex; align-items: flex-start; gap: 14px; margin-top: -6px; }
+  .lead { margin: 0; flex: 1; font-size: 12.5px; line-height: 1.45; }
+  .pick { flex: none; }
+  .row-btns { display: flex; gap: 8px; }
   .list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin: 0 -6px; padding: 0 6px; }
   .item { border-radius: 12px; border: 1px solid transparent; transition: background 120ms ease, border-color 120ms ease; }
   .item.on { background: rgba(255,255,255,.03); border-color: rgba(var(--accent-rgb), .35); }

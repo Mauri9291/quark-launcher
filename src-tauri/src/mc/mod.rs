@@ -10,6 +10,7 @@ pub mod install;
 pub mod java;
 pub mod jdks;
 pub mod launch;
+pub mod local;
 pub mod logxml;
 pub mod modicons;
 pub mod modpacks;

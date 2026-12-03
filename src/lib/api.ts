@@ -101,7 +101,7 @@ export interface JavaOptions {
 
 /** Un perfil de otro launcher (Prism, Modrinth App, CurseForge) que se puede importar. */
 export interface ImportFound {
-  source: "prism" | "modrinth" | "curseforge";
+  source: "prism" | "multimc" | "modrinth" | "curseforge";
   name: string;
   mcVersion: string;
   loader: string;
@@ -207,6 +207,8 @@ export interface MissingFile {
 
 /** Los proyectos de CurseForge tienen id `cf:<número>`. */
 export const isCf = (projectId: string) => projectId.startsWith("cf:");
+/** Archivos sueltos (copiados a mano, sin Modrinth ni CurseForge): id `local:<tipo>:<archivo>`. */
+export const isLocal = (projectId: string) => projectId.startsWith("local:");
 
 export type PackSource = { kind: "modrinth"; projectId: string; versionId: string } | { kind: "file"; token: string };
 
@@ -338,6 +340,8 @@ export interface VersionOpt {
 
 export interface ContentUpdate {
   projectId: string;
+  /** Data packs: el mundo de la entrada. */
+  world?: string;
   versionId: string;
   versionNumber: string;
   channel: string;
@@ -534,16 +538,17 @@ export const api = {
   modrinthInstall: async (profileId: string, projectId: string, world: string | null = null) =>
     (await b).invoke<string[]>("modrinth_install", { profileId, projectId, world }),
   contentList: async (profileId: string) => (await b).invoke<ContentItem[]>("content_list", { profileId }),
-  contentRemove: async (profileId: string, projectId: string) =>
-    (await b).invoke<void>("content_remove", { profileId, projectId }),
-  contentToggle: async (profileId: string, projectId: string, enabled: boolean) =>
-    (await b).invoke<void>("content_toggle", { profileId, projectId, enabled }),
+  /** `world`: el mundo del data pack (uno puede estar en varios). */
+  contentRemove: async (profileId: string, projectId: string, world: string | null = null) =>
+    (await b).invoke<void>("content_remove", { profileId, projectId, world }),
+  contentToggle: async (profileId: string, projectId: string, enabled: boolean, world: string | null = null) =>
+    (await b).invoke<void>("content_toggle", { profileId, projectId, enabled, world }),
   contentVersions: async (profileId: string, projectId: string, all = false) =>
     (await b).invoke<VersionOpt[]>("content_versions", { profileId, projectId, all }),
   /** `strict`: si choca con lo instalado ahora, no se aplica y tira el motivo (actualizaciones).
    *  Sin `strict` (elegir a mano) se aplica igual y vuelve `warning`. */
-  contentSetVersion: async (profileId: string, projectId: string, versionId: string, strict = false) =>
-    (await b).invoke<SetResult>("content_set_version", { profileId, projectId, versionId, strict }),
+  contentSetVersion: async (profileId: string, projectId: string, versionId: string, strict = false, world: string | null = null) =>
+    (await b).invoke<SetResult>("content_set_version", { profileId, projectId, versionId, strict, world }),
   contentEnrich: async (profileId: string) => (await b).invoke<ContentItem[]>("content_enrich", { profileId }),
   /** Con caché en disco (6 h); `force` consulta Modrinth igual. */
   contentCheckUpdates: async (profileId: string, force = false) =>
@@ -552,6 +557,8 @@ export const api = {
   openModrinth: async (projectId: string) => (await b).invoke<void>("open_modrinth", { projectId }),
   profileStats: async (profileId: string) => (await b).invoke<ProfileStats>("profile_stats", { profileId }),
   importScan: async () => (await b).invoke<ImportFound[]>("import_scan"),
+  /** Diálogo para elegir la carpeta de otro launcher; null si se canceló. Queda recordada. */
+  importPickFolder: async () => (await b).invoke<ImportFound[] | null>("import_pick_folder"),
   importSizes: async (gameDir: string) => (await b).invoke<ImportSizes>("import_sizes", { gameDir }),
   importProfile: async (gameDir: string, options: ImportOptions) => (await b).invoke<Profile>("import_profile", { gameDir, options }),
   modpackSearch: async (query: string, offset = 0, filters: PackFilters = {}, source: Source = "modrinth") => (await b).invoke<PackPage>("modpack_search", { query, offset, filters, source }),
@@ -567,14 +574,46 @@ export const api = {
     (await b).listen<T>(name, cb),
 };
 
-/** Iris (Modrinth): sin él, los shaders quedan instalados pero el juego no los usa. */
+/** Mods de shaders de Modrinth: sin uno, los shaders quedan instalados pero el juego no los usa.
+ *  Iris anda en Fabric, Quilt y NeoForge; en Forge (y NeoForge viejo) está Oculus. */
 export const IRIS_ID = "YL57xq9U";
+export const OCULUS_ID = "GchcoXML";
+export interface ShaderMod {
+  id: string;
+  name: string;
+}
+const SHADER_MODS: ShaderMod[] = [
+  { id: IRIS_ID, name: "Iris" },
+  { id: OCULUS_ID, name: "Oculus" },
+];
 
-/** "ok" si Iris está activo, "off" si está instalado pero desactivado, "missing" si no está.
- *  Solo ve lo instalado desde Quark (un jar copiado a mano en `mods/` no figura). */
+/** "ok" si hay un mod de shaders activo, "off" si está instalado pero desactivado, "missing" si
+ *  no hay. `id` = el que está instalado. */
 export function irisState(items: Pick<ContentItem, "projectId" | "enabled">[]): "ok" | "off" | "missing" {
-  const it = items.find((i) => i.projectId === IRIS_ID);
-  return !it ? "missing" : it.enabled ? "ok" : "off";
+  const its = items.filter((i) => SHADER_MODS.some((m) => m.id === i.projectId));
+  return its.some((i) => i.enabled) ? "ok" : its.length ? "off" : "missing";
+}
+/** El mod de shaders instalado (aunque esté apagado). */
+export function shaderModInstalled(items: Pick<ContentItem, "projectId">[]): ShaderMod | null {
+  return SHADER_MODS.find((m) => items.some((i) => i.projectId === m.id)) ?? null;
+}
+
+const shaderCompat = new Map<string, Promise<Record<string, string[]>>>();
+/** El mod de shaders que sirve para la versión y el cargador del perfil (Iris primero; Oculus en
+ *  Forge). null: no hay ninguno (Vanilla, o Forge más nuevo que 1.20.1). */
+export async function shaderModFor(p: Pick<Profile, "loader" | "mcVersion">): Promise<ShaderMod | null> {
+  if (p.loader === "vanilla") return null;
+  const keys = p.loader === "quilt" ? ["quilt", "fabric"] : [p.loader];
+  for (const m of SHADER_MODS) {
+    if (!shaderCompat.has(m.id)) shaderCompat.set(m.id, api.modrinthCompat(m.id).catch((e) => { shaderCompat.delete(m.id); throw e; }));
+    try {
+      const c = await shaderCompat.get(m.id)!;
+      if (keys.some((k) => (c[k] ?? []).includes(p.mcVersion))) return m;
+    } catch {
+      /* sin conexión: se prueba el siguiente */
+    }
+  }
+  return null;
 }
 
 export async function windowControl(action: "minimize" | "maximize" | "close") {

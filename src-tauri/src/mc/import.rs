@@ -114,21 +114,55 @@ fn scan_prism(root: &Path, source: &str) -> Vec<Found> {
     let inst_dir = inst_dir.unwrap_or_else(|| root.join("instances"));
     let icons_dir = ini_get(&cfg, "IconsDir").filter(|s| !s.is_empty()).map(|d| root.join(d)).unwrap_or_else(|| root.join("icons"));
     let Ok(rd) = std::fs::read_dir(&inst_dir) else { return vec![] };
-    let mut out = Vec::new();
-    for e in rd.flatten() {
-        let dir = e.path();
-        let (Ok(cfg), Ok(pack)) = (std::fs::read_to_string(dir.join("instance.cfg")), std::fs::read(dir.join("mmc-pack.json"))) else { continue };
-        let Ok(pack) = serde_json::from_slice::<Value>(&pack) else { continue };
-        let (mc, loader, lv) = prism_components(&pack);
-        let game = [".minecraft", "minecraft"].iter().map(|d| dir.join(d)).find(|d| d.is_dir()).unwrap_or_else(|| dir.join(".minecraft"));
-        let name = ini_get(&cfg, "name").unwrap_or_else(|| e.file_name().to_string_lossy().into_owned());
-        let icon = ini_get(&cfg, "iconKey").and_then(|k| {
-            ["png", "jpg", "jpeg", "gif", "ico"].iter().map(|x| icons_dir.join(format!("{k}.{x}"))).find(|p| p.is_file())
-        });
-        let last = ini_get(&cfg, "lastLaunchTime").and_then(|v| v.parse::<u64>().ok()).filter(|v| *v > 0);
-        out.push(found(source, name, mc, loader, lv, game, icon, last));
+    rd.flatten().filter_map(|e| prism_instance(&e.path(), &icons_dir, source)).collect()
+}
+
+/// Una instancia de Prism o MultiMC (`instance.cfg` + `mmc-pack.json`).
+fn prism_instance(dir: &Path, icons_dir: &Path, source: &str) -> Option<Found> {
+    let cfg = std::fs::read_to_string(dir.join("instance.cfg")).ok()?;
+    let pack = serde_json::from_slice::<Value>(&std::fs::read(dir.join("mmc-pack.json")).ok()?).ok()?;
+    let (mc, loader, lv) = prism_components(&pack);
+    let game = [".minecraft", "minecraft"].iter().map(|d| dir.join(d)).find(|d| d.is_dir()).unwrap_or_else(|| dir.join(".minecraft"));
+    let folder = dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = ini_get(&cfg, "name").unwrap_or(folder);
+    let icon = ini_get(&cfg, "iconKey").and_then(|k| {
+        ["png", "jpg", "jpeg", "gif", "ico"].iter().map(|x| icons_dir.join(format!("{k}.{x}"))).find(|p| p.is_file())
+    });
+    let last = ini_get(&cfg, "lastLaunchTime").and_then(|v| v.parse::<u64>().ok()).filter(|v| *v > 0);
+    Some(found(source, name, mc, loader, lv, game, icon, last))
+}
+
+/// Perfiles en una carpeta elegida a mano: la de un Prism o MultiMC (portable o no), una
+/// instancia suya, la carpeta `Instances` de CurseForge o un perfil suyo, o la de la Modrinth App.
+pub fn scan_folder(dir: &Path) -> Vec<Found> {
+    let has = |f: &str| dir.join(f).exists();
+    if has("prismlauncher.cfg") {
+        return scan_prism(dir, "prism");
     }
-    out
+    if has("multimc.cfg") {
+        return scan_prism(dir, "multimc");
+    }
+    if has("instance.cfg") && has("mmc-pack.json") {
+        // Una instancia sola: los íconos están en la carpeta del launcher (dos niveles arriba).
+        let icons = dir.parent().and_then(Path::parent).map(|r| r.join("icons")).unwrap_or_default();
+        let src = if dir.parent().and_then(Path::parent).is_some_and(|r| r.join("multimc.cfg").exists()) { "multimc" } else { "prism" };
+        return prism_instance(dir, &icons, src).into_iter().collect();
+    }
+    if has("app.db") {
+        return scan_modrinth(dir).unwrap_or_default();
+    }
+    if has("minecraftinstance.json") {
+        let name = dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        return dir.parent().map(scan_curseforge).unwrap_or_default().into_iter().filter(|f| Path::new(&f.game_dir).file_name().is_some_and(|n| n.to_string_lossy() == name)).collect();
+    }
+    let cf = scan_curseforge(dir);
+    if !cf.is_empty() {
+        return cf;
+    }
+    // Una carpeta "instances" de Prism/MultiMC sin el resto del launcher.
+    std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().filter_map(|e| prism_instance(&e.path(), &dir.join("..").join("icons"), "prism")).collect())
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +255,20 @@ fn chrono_ms(s: &str) -> Option<u64> {
 }
 
 // ---------------------------------------------------------------------------
+
+/// Los de los launchers instalados más los de las carpetas elegidas a mano (sin repetir).
+pub fn scan_with(extra: &[String]) -> Vec<Found> {
+    let mut out = scan();
+    for d in extra {
+        for f in scan_folder(Path::new(d)) {
+            if !out.iter().any(|o| o.game_dir == f.game_dir) {
+                out.push(f);
+            }
+        }
+    }
+    out.sort_by(|a, b| b.last_played.unwrap_or(0).cmp(&a.last_played.unwrap_or(0)));
+    out
+}
 
 /// Todos los perfiles de los launchers instalados en esta PC, el último jugado primero.
 pub fn scan() -> Vec<Found> {
@@ -382,6 +430,46 @@ pub fn copy(paths: &Paths, profile_id: &str, game_dir: &Path, opts: Options, on_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn carpeta_elegida_a_mano() {
+        let root = std::env::temp_dir().join(format!("quark-pick-{}", crate::mc::profiles::now_ms()));
+        // Prism portable con la carpeta de instancias cambiada.
+        let prism = root.join("PrismPortable");
+        let inst = prism.join("mis-instancias").join("Pack");
+        std::fs::create_dir_all(inst.join(".minecraft").join("mods")).unwrap();
+        std::fs::write(prism.join("prismlauncher.cfg"), "InstanceDir=mis-instancias\n").unwrap();
+        std::fs::write(inst.join("instance.cfg"), "name=Mi Pack\n").unwrap();
+        std::fs::write(inst.join("mmc-pack.json"), r#"{"components":[{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.neoforged","version":"21.1.77"}]}"#).unwrap();
+        let f = scan_folder(&prism);
+        assert_eq!(f.len(), 1);
+        assert_eq!((f[0].name.as_str(), f[0].source.as_str(), f[0].mc_version.as_str()), ("Mi Pack", "prism", "1.21.1"));
+        // La instancia sola también.
+        assert_eq!(scan_folder(&inst)[0].name, "Mi Pack");
+        // MultiMC
+        let mmc = root.join("MultiMC");
+        std::fs::create_dir_all(mmc.join("instances")).unwrap();
+        std::fs::write(mmc.join("multimc.cfg"), "").unwrap();
+        let i2 = mmc.join("instances").join("Viejo");
+        std::fs::create_dir_all(i2.join("minecraft")).unwrap();
+        std::fs::write(i2.join("instance.cfg"), "name=Viejo\n").unwrap();
+        std::fs::write(i2.join("mmc-pack.json"), r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}]}"#).unwrap();
+        assert_eq!(scan_folder(&mmc)[0].source, "multimc");
+        // Un perfil de CurseForge suelto y su carpeta Instances.
+        let cfi = root.join("Instances");
+        for n in ["A", "B"] {
+            std::fs::create_dir_all(cfi.join(n)).unwrap();
+            std::fs::write(cfi.join(n).join("minecraftinstance.json"), format!(r#"{{"name":"{n}","gameVersion":"1.20.1","baseModLoader":{{"name":"forge-47.2.0"}}}}"#)).unwrap();
+        }
+        assert_eq!(scan_folder(&cfi).len(), 2);
+        let one = scan_folder(&cfi.join("B"));
+        assert_eq!((one.len(), one[0].name.as_str()), (1, "B"));
+        // Una carpeta cualquiera: nada.
+        assert!(scan_folder(&root.join("Instances").join("A").join("x")).is_empty());
+        let extra = vec![prism.to_string_lossy().into_owned()];
+        assert!(scan_with(&extra).iter().any(|f| f.name == "Mi Pack"));
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn componentes_de_prism() {

@@ -32,7 +32,7 @@ async fn main() -> anyhow::Result<()> {
         if let Some(s) = sodium {
             let vs = modrinth::versions(&mr, &paths, &p.id, &s.project_id, false).await?;
             if let Some(newest) = vs.iter().find(|v| v.channel == "release") {
-                let res = modrinth::set_version(&mr, &paths, &p.id, &s.project_id, &newest.id, false).await?;
+                let res = modrinth::set_version(&mr, &paths, &p.id, &s.project_id, None, &newest.id, false).await?;
                 println!("Forzar Sodium {} → aviso: {:?}", newest.version_number, res.warning);
             }
         }

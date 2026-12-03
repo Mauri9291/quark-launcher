@@ -302,6 +302,13 @@ pub struct Item {
     pub world: Option<String>,
 }
 
+impl Item {
+    /// Es este proyecto en este lugar (un data pack puede estar en varios mundos del perfil).
+    pub fn is(&self, project: &str, world: Option<&str>) -> bool {
+        self.project_id == project && self.world.as_deref() == world
+    }
+}
+
 fn content_file(paths: &Paths, profile: &str) -> PathBuf {
     paths.instance_dir(profile).join("content.json")
 }
@@ -317,7 +324,7 @@ pub fn list(paths: &Paths, profile: &str) -> Vec<Item> {
 pub fn add_items(paths: &Paths, profile: &str, new: Vec<Item>) -> Result<()> {
     let mut items = list(paths, profile);
     for it in new {
-        if !items.iter().any(|i| i.project_id == it.project_id) {
+        if !items.iter().any(|i| i.is(&it.project_id, it.world.as_deref())) {
             items.push(it);
         }
     }
@@ -344,9 +351,9 @@ pub(crate) fn safe_name(name: &str) -> Result<String> {
     Ok(n.to_string())
 }
 
-pub fn remove(paths: &Paths, profile: &str, project_id: &str) -> Result<()> {
+pub fn remove(paths: &Paths, profile: &str, project_id: &str, world: Option<&str>) -> Result<()> {
     let mut items = list(paths, profile);
-    if let Some(pos) = items.iter().position(|i| i.project_id == project_id) {
+    if let Some(pos) = items.iter().position(|i| i.is(project_id, world)) {
         let it = items.remove(pos);
         if let Some(p) = item_path(paths, profile, &it) {
             let _ = std::fs::remove_file(p);
@@ -356,9 +363,9 @@ pub fn remove(paths: &Paths, profile: &str, project_id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn toggle(paths: &Paths, profile: &str, project_id: &str, enabled: bool) -> Result<()> {
+pub fn toggle(paths: &Paths, profile: &str, project_id: &str, world: Option<&str>, enabled: bool) -> Result<()> {
     let mut items = list(paths, profile);
-    let Some(it) = items.iter_mut().find(|i| i.project_id == project_id) else { bail!("No está instalado") };
+    let Some(it) = items.iter_mut().find(|i| i.is(project_id, world)) else { bail!("No está instalado") };
     if it.enabled == enabled {
         return Ok(());
     }
@@ -374,7 +381,7 @@ pub fn toggle(paths: &Paths, profile: &str, project_id: &str, enabled: bool) -> 
 // ---------------------------------------------------------------------------
 
 /// Cuántas versiones probar como máximo antes de rendirse (cada prueba baja un jar).
-const MAX_TRIES: usize = 8;
+pub(crate) const MAX_TRIES: usize = 8;
 
 /// Versiones para la versión de Minecraft y el cargador del perfil, ordenadas para elegir:
 /// primero las estables (de la más nueva a la más vieja), después las beta y alfa.
@@ -422,16 +429,15 @@ async fn fetch_cached(client: &reqwest::Client, paths: &Paths, version: &Value) 
     Ok((path, filename))
 }
 
-/// Metadatos de Fabric de los mods activos del perfil (también los copiados a mano),
+/// Metadatos de los mods activos del perfil (también los copiados a mano), de cualquier cargador,
 /// salvo el archivo `skip` (el del mod que se está cambiando).
-/// También incluye el Fabric Loader del perfil, para revisar lo que piden los mods.
-fn installed_metas(paths: &Paths, profile_id: &str, skip: Option<&str>) -> Vec<ModMeta> {
+/// También incluye el cargador del perfil, para revisar lo que piden los mods.
+pub(crate) fn installed_metas(paths: &Paths, profile_id: &str, skip: Option<&str>) -> Vec<ModMeta> {
     let mut out: Vec<ModMeta> = profiles::get(paths, profile_id)
         .ok()
-        .filter(|p| p.loader == "fabric")
-        .and_then(|p| p.loader_version)
-        .map(|lv| vec![fabricmeta::loader_meta(&lv)])
-        .unwrap_or_default();
+        .and_then(|p| fabricmeta::loader_meta_for(&p.loader, p.loader_version.as_deref()?))
+        .into_iter()
+        .collect();
     let dir = paths.game_dir(profile_id).join("mods");
     let Ok(rd) = std::fs::read_dir(&dir) else { return out };
     out.extend(
@@ -444,7 +450,7 @@ fn installed_metas(paths: &Paths, profile_id: &str, skip: Option<&str>) -> Vec<M
 }
 
 /// Motivo por el que una versión (ya bajada) no anda con el perfil, si lo hay.
-fn conflict_of(jar: &std::path::Path, installed: &[ModMeta]) -> Option<String> {
+pub(crate) fn conflict_of(jar: &std::path::Path, installed: &[ModMeta]) -> Option<String> {
     fabricmeta::read_jar(jar).and_then(|m| fabricmeta::conflict(&m, installed))
 }
 
@@ -523,11 +529,11 @@ async fn install_many(
     queue: Vec<(String, Option<String>)>,
     world: Option<&str>,
 ) -> Result<Vec<String>> {
-    let before: std::collections::HashSet<String> = list(paths, profile_id).into_iter().map(|i| i.project_id).collect();
+    let before: std::collections::HashSet<(String, Option<String>)> = list(paths, profile_id).into_iter().map(|i| (i.project_id, i.world)).collect();
     let res = install_queue(client, paths, profile_id, queue, world).await;
     if res.is_err() {
-        for it in list(paths, profile_id).into_iter().filter(|i| !before.contains(&i.project_id)) {
-            let _ = remove(paths, profile_id, &it.project_id);
+        for it in list(paths, profile_id).into_iter().filter(|i| !before.contains(&(i.project_id.clone(), i.world.clone()))) {
+            let _ = remove(paths, profile_id, &it.project_id, it.world.as_deref());
         }
     }
     res
@@ -553,14 +559,15 @@ async fn install_queue(
         }
         let info = get_json(client, &format!("{API}/project/{pid}")).await?;
         let real_id = info["id"].as_str().unwrap_or(&pid).to_string();
-        if items.iter().any(|i| i.project_id == real_id) {
-            continue; // ya está
-        }
         let title = info["title"].as_str().unwrap_or(&pid).to_string();
         // Modrinth dice "mod" también en los data packs: se distinguen por sus cargadores.
         let loaders: Vec<&str> = info["loaders"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         let is_dp = loaders.contains(&"datapack");
         let item_world = world.filter(|_| !is_dep || is_dp);
+        // Ya está (en ese mundo, si es un data pack; si no, en el perfil).
+        if items.iter().any(|i| i.is(&real_id, item_world)) {
+            continue;
+        }
         let kind = if item_world.is_some() { "datapack".to_string() } else { info["project_type"].as_str().unwrap_or("mod").to_string() };
         let fits_profile = loaders.iter().any(|l| *l == profile.loader || (profile.loader == "quilt" && *l == "fabric"));
         let need = |e: anyhow::Error| match &parent {
@@ -828,9 +835,9 @@ pub struct SetResult {
 /// Cambia un proyecto instalado a otra versión (más nueva o más vieja) y suma dependencias nuevas.
 /// `strict` (actualizaciones): si la versión choca con lo que hay ahora, no se aplica y da error.
 /// Sin `strict` (elegir a mano): se aplica igual y vuelve el aviso.
-pub async fn set_version(client: &reqwest::Client, paths: &Paths, profile_id: &str, project: &str, version_id: &str, strict: bool) -> Result<SetResult> {
+pub async fn set_version(client: &reqwest::Client, paths: &Paths, profile_id: &str, project: &str, world: Option<&str>, version_id: &str, strict: bool) -> Result<SetResult> {
     let mut items = list(paths, profile_id);
-    let pos = items.iter().position(|i| i.project_id == project).context("No está instalado")?;
+    let pos = items.iter().position(|i| i.is(project, world)).context("No está instalado")?;
     if items[pos].version_id == version_id {
         return Ok(SetResult { added: Vec::new(), warning: None });
     }
@@ -885,6 +892,9 @@ pub async fn set_version(client: &reqwest::Client, paths: &Paths, profile_id: &s
 #[serde(rename_all = "camelCase")]
 pub struct Update {
     pub project_id: String,
+    /// Data packs: el mundo de la entrada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world: Option<String>,
     /// Versión instalada cuando se comprobó: si cambió (se actualizó o se eligió otra), el aviso
     /// guardado ya no vale.
     #[serde(default)]
@@ -925,7 +935,7 @@ fn still_valid(paths: &Paths, profile: &str, updates: Vec<Update>) -> Vec<Update
     let items = list(paths, profile);
     updates
         .into_iter()
-        .filter(|u| items.iter().any(|i| i.project_id == u.project_id && i.version_id == u.from_version_id))
+        .filter(|u| items.iter().any(|i| i.is(&u.project_id, u.world.as_deref()) && i.version_id == u.from_version_id))
         .collect()
 }
 
@@ -966,12 +976,13 @@ pub async fn check_updates(client: &reqwest::Client, paths: &Paths, profile_id: 
 
     for kind in ["mod", "resourcepack", "shader", "datapack"] {
         let Ok(loaders) = loaders_for(kind, &profile) else { continue };
-        let mut by_hash: HashMap<String, &Item> = HashMap::new();
+        // Un mismo archivo puede estar en varios mundos (data packs): cada uno es una entrada.
+        let mut by_hash: HashMap<String, Vec<&Item>> = HashMap::new();
         // Lo de CurseForge se revisa aparte (abajo), contra CurseForge.
         for it in items.iter().filter(|i| i.kind == kind && !curseforge::is_cf(&i.project_id)) {
             if let Some(p) = item_path(paths, profile_id, it) {
                 if let Ok(bytes) = std::fs::read(&p) {
-                    by_hash.insert(download::sha1_hex(&bytes), it);
+                    by_hash.entry(download::sha1_hex(&bytes)).or_default().push(it);
                 }
             }
         }
@@ -999,13 +1010,18 @@ pub async fn check_updates(client: &reqwest::Client, paths: &Paths, profile_id: 
             bail!("Modrinth respondió {}", resp.status());
         }
         let found: Value = resp.json().await?;
-        for (hash, it) in by_hash {
+        let mut pairs: Vec<(String, &Item)> = Vec::new();
+        for (h, v) in by_hash {
+            pairs.extend(v.into_iter().map(|i| (h.clone(), i)));
+        }
+        for (hash, it) in pairs {
             let Some(latest) = found.get(&hash) else { continue };
             if latest["id"].as_str().is_none_or(|id| id == it.version_id) {
                 continue;
             }
             let mk = |v: &Value, skipped: Option<String>, blocked: Option<String>| Update {
                 project_id: it.project_id.clone(),
+                world: it.world.clone(),
                 from_version_id: it.version_id.clone(),
                 version_id: v["id"].as_str().unwrap_or_default().into(),
                 version_number: v["version_number"].as_str().unwrap_or_default().into(),
@@ -1077,7 +1093,7 @@ mod tests {
         }
     }
     fn upd(pid: &str, from: &str) -> Update {
-        Update { project_id: pid.into(), from_version_id: from.into(), version_id: "nueva".into(), version_number: "2".into(), channel: "release".into(), skipped: None, blocked: None }
+        Update { project_id: pid.into(), world: None, from_version_id: from.into(), version_id: "nueva".into(), version_number: "2".into(), channel: "release".into(), skipped: None, blocked: None }
     }
 
     /// Sin red: si la caché vale, `updates` no toca Modrinth (el cliente apunta a ningún lado).
@@ -1119,6 +1135,30 @@ mod tests {
         assert_eq!(browse_facets("shader", &f).len(), 4);
         assert_eq!(browse_facets("datapack", &f)[0], vec!["project_type:datapack".to_string()]);
         assert_eq!(browse_facets("datapack", &f).len(), 4);
+    }
+
+    #[test]
+    fn mismo_data_pack_en_dos_mundos() {
+        let dir = std::env::temp_dir().join(format!("quark-dp2-{}", profiles::now_ms()));
+        let paths = Paths::new(dir.clone());
+        std::fs::create_dir_all(paths.instance_dir("p")).unwrap();
+        let mk = |w: &str| {
+            let d = paths.game_dir("p").join("saves").join(w).join("datapacks");
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("x.zip"), b"x").unwrap();
+            Item { kind: "datapack".into(), file: "x.zip".into(), world: Some(w.into()), ..item("x", "v1") }
+        };
+        add_items(&paths, "p", vec![mk("A"), mk("B")]).unwrap();
+        add_items(&paths, "p", vec![mk("A")]).unwrap();
+        assert_eq!(list(&paths, "p").len(), 2);
+        toggle(&paths, "p", "x", Some("B"), false).unwrap();
+        assert!(paths.game_dir("p").join("saves").join("B").join("datapacks").join("x.zip.disabled").exists());
+        assert!(paths.game_dir("p").join("saves").join("A").join("datapacks").join("x.zip").exists());
+        remove(&paths, "p", "x", Some("A")).unwrap();
+        let l = list(&paths, "p");
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].world.as_deref(), Some("B"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

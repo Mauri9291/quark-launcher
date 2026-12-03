@@ -41,6 +41,10 @@ flate2 = "1"
 rusqlite = { version = "0.39", features = ["bundled"] }
 # Registros SRV de los servidores de Minecraft (_minecraft._tcp) para el ping
 hickory-resolver = "0.26"
+# mods.toml de Forge y NeoForge (metadatos de los mods)
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+# Elegir carpeta (importar de un launcher portable)
+rfd = { version = "0.18", default-features = false }
 
 [profile.release]
 codegen-units = 1

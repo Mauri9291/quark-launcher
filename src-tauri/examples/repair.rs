@@ -35,14 +35,14 @@ async fn main() -> anyhow::Result<()> {
                     }
                     None => v.to_string(),
                 };
-                let r = modrinth::set_version(&mr, &paths, id, &it.project_id, &vid, false).await?;
+                let r = modrinth::set_version(&mr, &paths, id, &it.project_id, it.world.as_deref(), &vid, false).await?;
                 println!("{title}: {} → {}{}", it.version_number, find(title).unwrap().version_number, r.warning.map(|w| format!("  (aviso: {w})")).unwrap_or_default());
             }
             None => {
                 let opts = modrinth::versions(&mr, &paths, id, &it.project_id, false).await?;
                 let mut done = false;
                 for v in opts.iter().filter(|v| v.channel == "release" && v.id != it.version_id) {
-                    if modrinth::set_version(&mr, &paths, id, &it.project_id, &v.id, true).await.is_ok() {
+                    if modrinth::set_version(&mr, &paths, id, &it.project_id, it.world.as_deref(), &v.id, true).await.is_ok() {
                         println!("{title}: {} → {}", it.version_number, v.version_number);
                         done = true;
                         break;

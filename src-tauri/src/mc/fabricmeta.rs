@@ -1,6 +1,10 @@
-//! Metadatos de mods de Fabric (`fabric.mod.json` dentro del jar) y comparación de versiones
-//! con la sintaxis de Fabric: `*`, `1.2.x`, `>=1.2`, `<1.3`, `~1.2`, `^1.2`, `=1.2`, rangos
-//! separados por espacio (todas deben cumplirse) y listas (alcanza con una).
+//! Metadatos de mods dentro del jar y comparación de versiones con la sintaxis de Fabric: `*`,
+//! `1.2.x`, `>=1.2`, `<1.3`, `~1.2`, `^1.2`, `=1.2`, rangos separados por espacio (todas deben
+//! cumplirse) y listas (alcanza con una).
+//!
+//! Se leen los cuatro formatos: `fabric.mod.json`, `quilt.mod.json`, `META-INF/neoforge.mods.toml`
+//! o `META-INF/mods.toml` (Forge y NeoForge; sus rangos Maven `[1.2,1.3)` se pasan a la sintaxis de
+//! Fabric) y `mcmod.info` (Forge viejo, sin dependencias).
 //!
 //! Sirve para saber, antes de instalar, si una versión choca con los mods del perfil:
 //! Modrinth no publica esto (Sodium 0.9.3 "rompe" a Iris ≤ 1.12.0 solo en su jar).
@@ -56,13 +60,194 @@ pub fn parse_json(bytes: &[u8]) -> Option<ModMeta> {
     })
 }
 
+/// Metadatos para la revisión de choques, de cualquier cargador.
 pub fn read_jar(path: &Path) -> Option<ModMeta> {
-    let f = std::fs::File::open(path).ok()?;
-    let mut zip = zip::ZipArchive::new(f).ok()?;
-    let mut entry = zip.by_name("fabric.mod.json").ok()?;
+    read_any(path).map(|(m, _)| m)
+}
+
+/// Lo que se muestra de un archivo suelto: nombre, versión, autores, descripción e ícono.
+#[derive(Debug, Clone, Default)]
+pub struct Display {
+    pub name: String,
+    pub version: String,
+    pub authors: Vec<String>,
+    pub description: String,
+    pub icon: Option<Vec<u8>>,
+}
+
+type Jar = zip::ZipArchive<std::fs::File>;
+
+fn entry(zip: &mut Jar, name: &str, max: u64) -> Option<Vec<u8>> {
+    let e = zip.by_name(name).ok()?;
+    if e.size() > max {
+        return None;
+    }
     let mut buf = Vec::new();
-    entry.read_to_end(&mut buf).ok()?;
-    parse_json(&buf)
+    e.take(max).read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+const MAX_META: u64 = 2 * 1024 * 1024;
+const MAX_ICON: u64 = 512 * 1024;
+
+fn icon(zip: &mut Jar, path: &str) -> Option<Vec<u8>> {
+    let p = path.trim_start_matches('/');
+    (!p.is_empty() && !p.contains("..")).then(|| entry(zip, p, MAX_ICON)).flatten()
+}
+
+fn names(v: &Value) -> Vec<String> {
+    match v {
+        Value::String(s) => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from).or_else(|| x["name"].as_str().map(String::from))).collect(),
+        Value::Object(o) => o.keys().cloned().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Metadatos y lo que se muestra, del formato que traiga el jar.
+pub fn read_any(path: &Path) -> Option<(ModMeta, Display)> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+    if let Some(b) = entry(&mut zip, "fabric.mod.json", MAX_META) {
+        let meta = parse_json(&b)?;
+        let text = String::from_utf8_lossy(&b).replace(['\n', '\r', '\t'], " ");
+        let v: Value = serde_json::from_str(&text).unwrap_or_default();
+        // "icon": "a.png" o { "64": "a64.png", "128": "a128.png" } (el más grande)
+        let ic = match &v["icon"] {
+            Value::String(s) => Some(s.clone()),
+            Value::Object(o) => o.iter().max_by_key(|(k, _)| k.parse::<u32>().unwrap_or(0)).and_then(|(_, v)| v.as_str().map(String::from)),
+            _ => None,
+        };
+        let d = Display { name: meta.name.clone(), version: meta.version.clone(), authors: names(&v["authors"]), description: v["description"].as_str().unwrap_or_default().into(), icon: ic.and_then(|i| icon(&mut zip, &i)) };
+        return Some((meta, d));
+    }
+    if let Some(b) = entry(&mut zip, "quilt.mod.json", MAX_META) {
+        let v: Value = serde_json::from_slice(&b).ok()?;
+        let (meta, d) = parse_quilt(&v)?;
+        let ic = v["quilt_loader"]["metadata"]["icon"].as_str().map(String::from);
+        return Some((meta, Display { icon: ic.and_then(|i| icon(&mut zip, &i)), ..d }));
+    }
+    for name in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+        if let Some(b) = entry(&mut zip, name, MAX_META) {
+            let manifest = entry(&mut zip, "META-INF/MANIFEST.MF", MAX_META).map(|m| String::from_utf8_lossy(&m).into_owned()).unwrap_or_default();
+            let jar_version = manifest.lines().find_map(|l| l.strip_prefix("Implementation-Version:")).map(|v| v.trim().to_string());
+            let (meta, d, logo) = parse_toml(&String::from_utf8_lossy(&b), jar_version.as_deref())?;
+            return Some((meta, Display { icon: logo.and_then(|l| icon(&mut zip, &l)), ..d }));
+        }
+    }
+    if let Some(b) = entry(&mut zip, "mcmod.info", MAX_META) {
+        let text = String::from_utf8_lossy(&b).replace(['\n', '\r', '\t'], " ");
+        let v: Value = serde_json::from_str(&text).ok()?;
+        let m = v.as_array().and_then(|a| a.first()).or_else(|| v["modList"].as_array().and_then(|a| a.first()))?;
+        let meta = ModMeta { id: m["modid"].as_str()?.to_string(), version: m["version"].as_str().unwrap_or("0").into(), name: m["name"].as_str().unwrap_or_default().into(), ..Default::default() };
+        let logo = m["logoFile"].as_str().map(String::from);
+        let d = Display { name: meta.name.clone(), version: meta.version.clone(), authors: names(&m["authorList"]), description: m["description"].as_str().unwrap_or_default().into(), icon: logo.and_then(|l| icon(&mut zip, &l)) };
+        return Some((meta, d));
+    }
+    None
+}
+
+/// `quilt.mod.json`: dependencias como "id" o { id, versions: "…" | ["…"] }.
+fn parse_quilt(v: &Value) -> Option<(ModMeta, Display)> {
+    let q = &v["quilt_loader"];
+    let deps = |x: &Value| -> HashMap<String, Vec<String>> {
+        x.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| match d {
+                Value::String(id) => Some((id.clone(), vec!["*".to_string()])),
+                Value::Object(_) => Some((d["id"].as_str()?.to_string(), match &d["versions"] {
+                    Value::Null => vec!["*".into()],
+                    other => preds(other),
+                })),
+                _ => None,
+            })
+            .collect()
+    };
+    let meta = ModMeta {
+        id: q["id"].as_str()?.to_string(),
+        version: q["version"].as_str().unwrap_or("0").into(),
+        provides: q["provides"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(String::from).or_else(|| p["id"].as_str().map(String::from))).collect(),
+        depends: deps(&q["depends"]),
+        breaks: deps(&q["breaks"]),
+        name: q["metadata"]["name"].as_str().unwrap_or_default().into(),
+    };
+    let d = Display { name: meta.name.clone(), version: meta.version.clone(), authors: names(&q["metadata"]["contributors"]), description: q["metadata"]["description"].as_str().unwrap_or_default().into(), icon: None };
+    Some((meta, d))
+}
+
+/// Rango Maven (`[1.2,1.3)`, `[47,)`, `(,2]`, `[1.0]`, varios separados por coma) → predicados
+/// de Fabric (cada rango es una alternativa).
+pub fn maven_to_preds(range: &str) -> Vec<String> {
+    let r = range.trim();
+    if r.is_empty() || r == "*" {
+        return vec!["*".into()];
+    }
+    // Sin corchetes es una versión "recomendada": Forge acepta cualquiera.
+    if !r.starts_with(['[', '(']) {
+        return vec!["*".into()];
+    }
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for c in r.chars() {
+        cur.push(c);
+        if c == ']' || c == ')' {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    out.iter()
+        .filter_map(|part| {
+            let p = part.trim().trim_start_matches(',').trim();
+            let (open, close) = (p.chars().next()?, p.chars().last()?);
+            let inner = &p[1..p.len() - 1];
+            match inner.split_once(',') {
+                None => Some(format!("={}", inner.trim())),
+                Some((lo, hi)) => {
+                    let mut conds = Vec::new();
+                    if !lo.trim().is_empty() {
+                        conds.push(format!("{}{}", if open == '[' { ">=" } else { ">" }, lo.trim()));
+                    }
+                    if !hi.trim().is_empty() {
+                        conds.push(format!("{}{}", if close == ']' { "<=" } else { "<" }, hi.trim()));
+                    }
+                    Some(if conds.is_empty() { "*".into() } else { conds.join(" ") })
+                }
+            }
+        })
+        .collect()
+}
+
+/// `mods.toml` / `neoforge.mods.toml`: el primer `[[mods]]` y sus `[[dependencies.<id>]]`.
+/// `incompatible` (NeoForge) es un choque; obligatorias y opcionales con rango se revisan igual
+/// (la revisión solo mira las que están instaladas).
+fn parse_toml(text: &str, jar_version: Option<&str>) -> Option<(ModMeta, Display, Option<String>)> {
+    let v: toml::Value = toml::from_str(text).ok()?;
+    let m = v.get("mods")?.as_array()?.first()?;
+    let s = |t: &toml::Value, k: &str| t.get(k).and_then(|x| x.as_str()).map(String::from);
+    let id = s(m, "modId")?;
+    let mut version = s(m, "version").unwrap_or_else(|| "0".into());
+    if version.contains("${") {
+        version = jar_version.unwrap_or("0").to_string();
+    }
+    let mut depends = HashMap::new();
+    let mut breaks = HashMap::new();
+    if let Some(list) = v.get("dependencies").and_then(|d| d.get(&id)).and_then(|d| d.as_array()) {
+        for d in list {
+            let Some(dep) = s(d, "modId") else { continue };
+            let range = s(d, "versionRange").unwrap_or_default();
+            let kind = s(d, "type").map(|t| t.to_lowercase());
+            if kind.as_deref() == Some("incompatible") {
+                breaks.insert(dep, maven_to_preds(&range));
+            } else if kind.as_deref() != Some("discouraged") {
+                depends.insert(dep, maven_to_preds(&range));
+            }
+        }
+    }
+    let name = s(m, "displayName").unwrap_or_default();
+    let logo = s(m, "logoFile").or_else(|| s(&v, "logoFile"));
+    let authors = s(m, "authors").or_else(|| s(&v, "authors")).map(|a| a.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    let desc = s(m, "description").unwrap_or_default().trim().to_string();
+    let meta = ModMeta { id, version: version.clone(), provides: Vec::new(), depends, breaks, name: name.clone() };
+    Some((meta, Display { name, version, authors, description: desc, icon: None }, logo))
 }
 
 // ---------------------------------------------------------------------------
@@ -169,12 +354,25 @@ pub fn matches_any(version: &str, preds: &[String]) -> bool {
 /// Ids que no son mods del perfil. Fabric Loader sí se revisa si viene en la lista de instalados
 /// (`loader_meta`): un mod puede pedir un loader más nuevo que el del perfil.
 fn is_platform(id: &str) -> bool {
-    matches!(id, "minecraft" | "java" | "quilt_loader")
+    matches!(id, "minecraft" | "java" | "javafml" | "lowcodefml")
 }
 
 /// Fabric Loader del perfil como si fuera un mod más, para revisar lo que piden los mods.
 pub fn loader_meta(version: &str) -> ModMeta {
     ModMeta { id: "fabricloader".into(), version: version.into(), name: "Fabric Loader".into(), ..Default::default() }
+}
+
+/// El cargador del perfil como un mod más (los mods piden `fabricloader`, `quilt_loader`,
+/// `forge` o `neoforge` con un rango de versiones).
+pub fn loader_meta_for(loader: &str, version: &str) -> Option<ModMeta> {
+    let (id, name) = match loader {
+        "fabric" => ("fabricloader", "Fabric Loader"),
+        "quilt" => ("quilt_loader", "Quilt Loader"),
+        "forge" => ("forge", "Forge"),
+        "neoforge" => ("neoforge", "NeoForge"),
+        _ => return None,
+    };
+    Some(ModMeta { id: id.into(), version: version.into(), name: name.into(), ..Default::default() })
 }
 
 fn label(m: &ModMeta) -> String {
@@ -269,5 +467,66 @@ mod tests {
         let r = conflict(&se, &[sodium3.clone(), loader_meta("0.19.5")]).unwrap();
         assert!(r.contains("Fabric Loader"), "{r}");
         assert!(conflict(&se, &[sodium3, loader_meta("0.20.1")]).is_none());
+    }
+
+    #[test]
+    fn rangos_maven() {
+        assert_eq!(maven_to_preds("[1.20.1,1.21)"), vec![">=1.20.1 <1.21"]);
+        assert_eq!(maven_to_preds("[47,)"), vec![">=47"]);
+        assert_eq!(maven_to_preds("(,2.0]"), vec!["<=2.0"]);
+        assert_eq!(maven_to_preds("[1.0]"), vec!["=1.0"]);
+        assert_eq!(maven_to_preds("[1,2),[3,4)"), vec![">=1 <2", ">=3 <4"]);
+        assert_eq!(maven_to_preds("*"), vec!["*"]);
+        assert_eq!(maven_to_preds("1.0"), vec!["*"]);
+        assert!(matches_any("47.2.0", &maven_to_preds("[47,)")));
+        assert!(!matches_any("46.0.1", &maven_to_preds("[47,)")));
+    }
+
+    #[test]
+    fn mods_toml_de_forge_y_neoforge() {
+        let toml = r#"
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+[[mods]]
+modId="create"
+version="${file.jarVersion}"
+displayName="Create"
+authors="simibubi, Others"
+logoFile="logo.png"
+description="""Building tools"""
+[[dependencies.create]]
+modId="forge"
+mandatory=true
+versionRange="[47.1.3,)"
+[[dependencies.create]]
+modId="flywheel"
+type="required"
+versionRange="[1.0,1.1)"
+[[dependencies.create]]
+modId="optifine"
+type="incompatible"
+versionRange="[0,)"
+"#;
+        let (m, d, logo) = parse_toml(toml, Some("6.0.4")).unwrap();
+        assert_eq!((m.id.as_str(), m.version.as_str(), m.name.as_str()), ("create", "6.0.4", "Create"));
+        assert_eq!(d.authors, ["simibubi", "Others"]);
+        assert_eq!(logo.as_deref(), Some("logo.png"));
+        assert_eq!(m.depends["flywheel"], vec![">=1.0 <1.1"]);
+        // Flywheel 1.1 ya no anda; con Forge 47.0 tampoco.
+        let fw = ModMeta { id: "flywheel".into(), version: "1.1.0".into(), name: "Flywheel".into(), ..Default::default() };
+        assert!(conflict(&m, &[fw]).unwrap().contains("Flywheel"));
+        assert!(conflict(&m, &[loader_meta_for("forge", "47.0.0").unwrap()]).is_some());
+        assert!(conflict(&m, &[loader_meta_for("forge", "47.2.0").unwrap()]).is_none());
+        assert!(m.breaks.contains_key("optifine"));
+    }
+
+    #[test]
+    fn quilt_mod_json() {
+        let v: Value = serde_json::from_str(r#"{"quilt_loader":{"id":"qsl","version":"7.0.0","provides":["fabric-api"],"depends":["quilt_loader",{"id":"minecraft","versions":">=1.20"},{"id":"other","versions":["1.x","2.x"]}],"metadata":{"name":"QSL","contributors":{"Ennui":"Owner"}}}}"#).unwrap();
+        let (m, d) = parse_quilt(&v).unwrap();
+        assert_eq!(m.provides, ["fabric-api"]);
+        assert_eq!(m.depends["other"], vec!["1.x", "2.x"]);
+        assert_eq!(d.authors, ["Ennui"]);
     }
 }

@@ -76,9 +76,9 @@ async fn main() -> anyhow::Result<()> {
     println!("en disco (Fabric/Mundo A): {:?}", ls(&dp));
 
     // Apagar y prender.
-    modrinth::toggle(&paths, &fabric.id, &pure.project_id, false)?;
+    modrinth::toggle(&paths, &fabric.id, &pure.project_id, Some("Mundo A"), false)?;
     println!("apagado: {:?}", ls(&dp));
-    modrinth::toggle(&paths, &fabric.id, &pure.project_id, true)?;
+    modrinth::toggle(&paths, &fabric.id, &pure.project_id, Some("Mundo A"), true)?;
 
     let (ups, complete) = modrinth::check_updates(&client, &paths, &vanilla.id).await?;
     println!("actualizaciones en Vanilla: {} (completo: {complete})", ups.len());
@@ -98,7 +98,7 @@ async fn main() -> anyhow::Result<()> {
     println!("adopt (registro vacío) → {n}: {adopted:?}");
     std::fs::write(&reg, keep)?;
 
-    modrinth::remove(&paths, &fabric.id, &pure.project_id)?;
+    modrinth::remove(&paths, &fabric.id, &pure.project_id, Some("Mundo A"))?;
     println!("después de quitar: {:?}", ls(&dp));
     let _ = std::fs::remove_dir_all(root);
     Ok(())

@@ -313,9 +313,34 @@ async fn candidates(id: u64, kind: &str, p: &Profile) -> Result<Vec<Value>> {
     Ok(list)
 }
 
-/// La más nueva, estable primero.
-fn pick(list: &[Value]) -> Option<&Value> {
-    list.iter().find(|f| f["releaseType"] == 1).or(list.first())
+/// Estables primero (de la más nueva a la más vieja), después beta y alfa.
+fn by_preference(list: &[Value]) -> Vec<&Value> {
+    let mut v: Vec<&Value> = list.iter().collect();
+    v.sort_by_key(|f| f["releaseType"].as_u64().unwrap_or(1));
+    v
+}
+
+/// Como en Modrinth: en los mods, la más nueva que no choque con los demás del perfil (se lee
+/// el jar: dependencias e incompatibilidades de cualquier cargador).
+async fn pick_compatible(paths: &Paths, profile_id: &str, title: &str, site: &str, kind: &str, list: &[Value]) -> Result<(Value, PathBuf, String)> {
+    let order = by_preference(list);
+    if kind != "mod" {
+        let f = order[0];
+        let (p, n) = fetch(paths, title, site, f).await?;
+        return Ok((f.clone(), p, n));
+    }
+    let installed = modrinth::installed_metas(paths, profile_id, None);
+    let mut first_reason = None;
+    for f in order.into_iter().take(modrinth::MAX_TRIES) {
+        let (p, n) = fetch(paths, title, site, f).await?;
+        match modrinth::conflict_of(&p, &installed) {
+            None => return Ok((f.clone(), p, n)),
+            Some(r) => {
+                first_reason.get_or_insert(format!("{} {r}", version_label(f)));
+            }
+        }
+    }
+    bail!("ninguna versión anda con tus mods ({}). Cambiá ese mod a otra versión desde Contenido.", first_reason.unwrap_or_default())
 }
 
 /// Baja (o reusa) un archivo en `cache/curseforge/<archivo>/`. Error claro si el autor no deja
@@ -365,11 +390,11 @@ fn item_from(m: &Value, file: &Value, kind: &str, filename: String, dependency: 
 /// Igual que `modrinth::install`: el proyecto y sus dependencias obligatorias (de CurseForge).
 /// Con `world`, como data pack en ese mundo. Si algo falla, se deshace lo de esta llamada.
 pub async fn install(paths: &Paths, profile_id: &str, project: &str, world: Option<&str>) -> Result<Vec<String>> {
-    let before: HashSet<String> = modrinth::list(paths, profile_id).into_iter().map(|i| i.project_id).collect();
+    let before: HashSet<(String, Option<String>)> = modrinth::list(paths, profile_id).into_iter().map(|i| (i.project_id, i.world)).collect();
     let res = install_queue(paths, profile_id, mod_id(project)?, world).await;
     if res.is_err() {
-        for it in modrinth::list(paths, profile_id).into_iter().filter(|i| !before.contains(&i.project_id)) {
-            let _ = modrinth::remove(paths, profile_id, &it.project_id);
+        for it in modrinth::list(paths, profile_id).into_iter().filter(|i| !before.contains(&(i.project_id.clone(), i.world.clone()))) {
+            let _ = modrinth::remove(paths, profile_id, &it.project_id, it.world.as_deref());
         }
     }
     res
@@ -382,7 +407,7 @@ async fn install_queue(paths: &Paths, profile_id: &str, root: u64, world: Option
     let mut seen = HashSet::new();
     let mut queue: Vec<(u64, Option<String>)> = vec![(root, None)];
     while let Some((id, parent)) = queue.pop() {
-        if !seen.insert(id) || items.iter().any(|i| i.project_id == cf_id(id)) {
+        if !seen.insert(id) {
             continue;
         }
         let m = get(&format!("{API}/mods/{id}")).await?["data"].clone();
@@ -393,11 +418,17 @@ async fn install_queue(paths: &Paths, profile_id: &str, root: u64, world: Option
         };
         let class_kind = m["classId"].as_u64().and_then(kind_of).ok_or_else(|| anyhow!("{title}: Quark todavía no instala ese tipo de contenido"))?;
         let item_world = world.filter(|_| parent.is_none() || class_kind == "datapack");
+        if items.iter().any(|i| i.is(&cf_id(id), item_world)) {
+            continue; // ya está
+        }
         let kind = if item_world.is_some() { "datapack" } else { class_kind };
         let dest = modrinth::dir_for(paths, profile_id, kind, item_world).map_err(need)?;
         let list = candidates(id, kind, &profile).await.map_err(need)?;
-        let file = pick(&list).ok_or_else(|| need(anyhow!("no hay una versión para Minecraft {} con {}", profile.mc_version, profile.loader)))?;
-        let (cached, filename) = fetch(paths, &title, &website(&m), file).await?;
+        if list.is_empty() {
+            return Err(need(anyhow!("no hay una versión para Minecraft {} con {}", profile.mc_version, profile.loader)));
+        }
+        let (file, cached, filename) = pick_compatible(paths, profile_id, &title, &website(&m), kind, &list).await.map_err(need)?;
+        let file = &file;
         std::fs::create_dir_all(&dest)?;
         std::fs::copy(&cached, dest.join(&filename))?;
         items.push(item_from(&m, file, kind, filename, parent.is_some(), item_world));
@@ -441,10 +472,11 @@ pub async fn versions(paths: &Paths, profile_id: &str, project: &str, all: bool)
     Ok(out)
 }
 
-/// Cambia a otro archivo del mismo proyecto. Las dependencias nuevas se suman.
-pub async fn set_version(paths: &Paths, profile_id: &str, project: &str, file_id: &str) -> Result<modrinth::SetResult> {
+/// Cambia a otro archivo del mismo proyecto. Las dependencias nuevas se suman. Como en Modrinth:
+/// con `strict` (actualizaciones) no se aplica si choca con otro mod; sin él, se aplica y avisa.
+pub async fn set_version(paths: &Paths, profile_id: &str, project: &str, world: Option<&str>, file_id: &str, strict: bool) -> Result<modrinth::SetResult> {
     let mut items = modrinth::list(paths, profile_id);
-    let pos = items.iter().position(|i| i.project_id == project).context("No está instalado")?;
+    let pos = items.iter().position(|i| i.is(project, world)).context("No está instalado")?;
     if items[pos].version_id == file_id {
         return Ok(modrinth::SetResult { added: Vec::new(), warning: None });
     }
@@ -458,6 +490,16 @@ pub async fn set_version(paths: &Paths, profile_id: &str, project: &str, file_id
     let old = items[pos].clone();
     let dir = modrinth::dir_for(paths, profile_id, &old.kind, old.world.as_deref())?;
     let (cached, filename) = fetch(paths, &old.title, &website(&m), &file).await?;
+    let warning = if old.kind == "mod" {
+        modrinth::conflict_of(&cached, &modrinth::installed_metas(paths, profile_id, Some(&old.file))).map(|r| format!("{} {} {r}", old.title, version_label(&file)))
+    } else {
+        None
+    };
+    if strict {
+        if let Some(w) = &warning {
+            bail!("{w}");
+        }
+    }
 
     let new_name = if old.enabled { filename.clone() } else { format!("{filename}.disabled") };
     let tmp = dir.join(format!("{filename}.quark-new"));
@@ -481,7 +523,7 @@ pub async fn set_version(paths: &Paths, profile_id: &str, project: &str, file_id
             added.extend(install(paths, profile_id, &cf_id(dep), old.world.as_deref()).await?);
         }
     }
-    Ok(modrinth::SetResult { added, warning: None })
+    Ok(modrinth::SetResult { added, warning })
 }
 
 /// Lo más nuevo de cada proyecto de CurseForge instalado, para su versión de Minecraft y
@@ -518,6 +560,7 @@ pub async fn check_updates(_paths: &Paths, p: &Profile, items: &[Item]) -> Resul
         }
         out.push(Update {
             project_id: it.project_id.clone(),
+            world: it.world.clone(),
             from_version_id: it.version_id.clone(),
             version_id: fid.to_string(),
             version_number: s(&ix["filename"]),

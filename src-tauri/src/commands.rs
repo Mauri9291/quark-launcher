@@ -192,7 +192,8 @@ pub fn settings_set(state: State<AppState>, patch: serde_json::Value) -> Res<cra
     let mut cur = serde_json::to_value(state.settings.lock().unwrap().clone()).map_err(|e| e.to_string())?;
     let Some(obj) = patch.as_object() else { return Err(loc("Ajustes inválidos".into())) };
     for (k, v) in obj {
-        if cur.get(k).is_none() {
+        // Las carpetas de Importar solo las suma el diálogo de elegir carpeta.
+        if cur.get(k).is_none() || k == "importDirs" {
             return Err(loc(format!("Ajuste desconocido: {k}")));
         }
         cur[k] = v.clone();
@@ -1108,19 +1109,26 @@ pub async fn modrinth_install(state: State<'_, AppState>, profile_id: String, pr
 
 #[tauri::command]
 pub fn content_list(state: State<AppState>, profile_id: String) -> Vec<modrinth::Item> {
-    modrinth::list(&state.paths, &profile_id)
+    // El registro y los archivos sueltos (copiados a mano, de otro lado): todo lo que hay.
+    crate::mc::local::list_all(&state.paths, &profile_id)
 }
 
 #[tauri::command]
-pub fn content_remove(state: State<AppState>, profile_id: String, project_id: String) -> Res<()> {
+pub fn content_remove(state: State<AppState>, profile_id: String, project_id: String, world: Option<String>) -> Res<()> {
     idle(&state, &profile_id)?;
-    modrinth::remove(&state.paths, &profile_id, &project_id).map_err(err)
+    if crate::mc::local::is_local(&project_id) {
+        return crate::mc::local::remove(&state.paths, &profile_id, &project_id, world.as_deref()).map_err(err);
+    }
+    modrinth::remove(&state.paths, &profile_id, &project_id, world.as_deref()).map_err(err)
 }
 
 #[tauri::command]
-pub fn content_toggle(state: State<AppState>, profile_id: String, project_id: String, enabled: bool) -> Res<()> {
+pub fn content_toggle(state: State<AppState>, profile_id: String, project_id: String, enabled: bool, world: Option<String>) -> Res<()> {
     idle(&state, &profile_id)?;
-    modrinth::toggle(&state.paths, &profile_id, &project_id, enabled).map_err(err)
+    if crate::mc::local::is_local(&project_id) {
+        return crate::mc::local::toggle(&state.paths, &profile_id, &project_id, world.as_deref(), enabled).map_err(err);
+    }
+    modrinth::toggle(&state.paths, &profile_id, &project_id, world.as_deref(), enabled).map_err(err)
 }
 
 #[tauri::command]
@@ -1135,7 +1143,11 @@ pub async fn content_versions(state: State<'_, AppState>, profile_id: String, pr
 pub async fn content_enrich(state: State<'_, AppState>, profile_id: String) -> Res<Vec<modrinth::Item>> {
     // Lo copiado a mano o importado que todavía no está en Contenido. Sin conexión no frena.
     let _ = modrinth::adopt(&state.modrinth, &state.paths, &profile_id).await;
-    modrinth::enrich(&state.modrinth, &state.paths, &profile_id).await.map_err(err)
+    let mut items = modrinth::enrich(&state.modrinth, &state.paths, &profile_id).await.map_err(err)?;
+    // Lo que ni Modrinth ni CurseForge reconocen: suelto, con lo que diga el archivo.
+    let extra = crate::mc::local::scan(&state.paths, &profile_id, &items);
+    items.extend(extra);
+    Ok(items)
 }
 
 #[tauri::command]
@@ -1145,12 +1157,13 @@ pub async fn content_set_version(
     project_id: String,
     version_id: String,
     strict: Option<bool>,
+    world: Option<String>,
 ) -> Res<modrinth::SetResult> {
     idle(&state, &profile_id)?;
     if curseforge::is_cf(&project_id) {
-        return curseforge::set_version(&state.paths, &profile_id, &project_id, &version_id).await.map_err(err);
+        return curseforge::set_version(&state.paths, &profile_id, &project_id, world.as_deref(), &version_id, strict.unwrap_or(false)).await.map_err(err);
     }
-    modrinth::set_version(&state.modrinth, &state.paths, &profile_id, &project_id, &version_id, strict.unwrap_or(false)).await.map_err(err)
+    modrinth::set_version(&state.modrinth, &state.paths, &profile_id, &project_id, world.as_deref(), &version_id, strict.unwrap_or(false)).await.map_err(err)
 }
 
 #[tauri::command]
@@ -1452,17 +1465,45 @@ pub fn pack_missing(state: State<AppState>, profile_id: String) -> Res<Vec<cfpac
 
 /// Perfiles de otros launchers instalados en la PC (Prism, Modrinth App, CurseForge).
 #[tauri::command]
-pub async fn import_scan() -> Res<Vec<crate::mc::import::Found>> {
-    tokio::task::spawn_blocking(crate::mc::import::scan).await.map_err(|e| e.to_string())
+pub async fn import_scan(state: State<'_, AppState>) -> Res<Vec<crate::mc::import::Found>> {
+    let extra = state.settings.lock().unwrap().import_dirs.clone();
+    tokio::task::spawn_blocking(move || crate::mc::import::scan_with(&extra)).await.map_err(|e| e.to_string())
+}
+
+/// Elegir a mano la carpeta de otro launcher (Prism portable, MultiMC, una instancia suelta…).
+/// Si tiene perfiles, queda recordada en los ajustes y vuelve la lista completa; `None` si se
+/// canceló el diálogo.
+#[tauri::command]
+pub async fn import_pick_folder(window: tauri::Window, state: State<'_, AppState>) -> Res<Option<Vec<crate::mc::import::Found>>> {
+    use crate::mc::import;
+    let title = crate::i18n::tr("Carpeta del otro launcher", "Folder of the other launcher");
+    let Some(picked) = rfd::AsyncFileDialog::new().set_title(title).set_parent(&window).pick_folder().await else { return Ok(None) };
+    let dir = picked.path().to_path_buf();
+    let d2 = dir.clone();
+    let found = tokio::task::spawn_blocking(move || import::scan_folder(&d2)).await.map_err(|e| e.to_string())?;
+    if found.is_empty() {
+        return Err(loc(format!("No encontré perfiles de Prism, MultiMC, CurseForge ni la Modrinth App en {}", dir.display())));
+    }
+    let extra = {
+        let mut s = state.settings.lock().unwrap();
+        let d = dir.to_string_lossy().into_owned();
+        if !s.import_dirs.contains(&d) {
+            s.import_dirs.push(d);
+            crate::settings::save(&state.paths.root, &s).map_err(err)?;
+        }
+        s.import_dirs.clone()
+    };
+    tokio::task::spawn_blocking(move || Some(import::scan_with(&extra))).await.map_err(|e| e.to_string())
 }
 
 /// Cuánto pesa cada parte de un perfil de otro launcher (mundos, backups, capturas, el resto).
 #[tauri::command]
-pub async fn import_sizes(game_dir: String) -> Res<crate::mc::import::Sizes> {
+pub async fn import_sizes(state: State<'_, AppState>, game_dir: String) -> Res<crate::mc::import::Sizes> {
     use crate::mc::import;
+    let extra = state.settings.lock().unwrap().import_dirs.clone();
     tokio::task::spawn_blocking(move || {
         // Solo carpetas de perfiles que encontró el escaneo, no cualquier ruta.
-        if !import::scan().iter().any(|f| f.game_dir == game_dir) {
+        if !import::scan_with(&extra).iter().any(|f| f.game_dir == game_dir) {
             anyhow::bail!("Ese perfil ya no está en el otro launcher");
         }
         import::sizes(std::path::Path::new(&game_dir))
@@ -1479,7 +1520,8 @@ pub async fn import_sizes(game_dir: String) -> Res<crate::mc::import::Sizes> {
 pub async fn import_profile(app: AppHandle, state: State<'_, AppState>, game_dir: String, options: Option<crate::mc::import::Options>) -> Res<profiles::Profile> {
     let opts = options.unwrap_or_default();
     use crate::mc::import;
-    let f = tokio::task::spawn_blocking(import::scan)
+    let extra = state.settings.lock().unwrap().import_dirs.clone();
+    let f = tokio::task::spawn_blocking(move || import::scan_with(&extra))
         .await
         .map_err(|e| e.to_string())?
         .into_iter()

@@ -7,7 +7,7 @@
   // (anda en todos los mundos); si no, va dentro de un mundo que se elige en la fila.
   import Icon from "./Icon.svelte";
   import ProfileIcon from "./ProfileIcon.svelte";
-  import { api, IRIS_ID, irisState, type ContentKind, type Hit, type Profile, type World } from "$lib/api";
+  import { api, irisState, shaderModFor, shaderModInstalled, type ShaderMod, type ContentKind, type Hit, type Profile, type World } from "$lib/api";
   import { LOADER_NAMES, loaderLabel, store } from "$lib/store.svelte";
   import { onMount } from "svelte";
 
@@ -23,8 +23,11 @@
 
   let compat = $state<Record<string, string[]> | null>(null);
   let error = $state<string | null>(null);
-  /** Perfil → "missing" | "off" | "ok" de Iris, y si el proyecto ya está. */
-  let pstate = $state<Record<string, { has: boolean; iris: "ok" | "off" | "missing"; world?: string }>>({});
+  /** Perfil → si el proyecto ya está (fuera de un mundo), en qué mundos está (data packs), y el
+   *  estado de su mod de shaders ("missing" | "off" | "ok", y cuál está instalado). */
+  let pstate = $state<Record<string, { has: boolean; worlds: string[]; iris: "ok" | "off" | "missing"; sm: ShaderMod | null }>>({});
+  /** Shaders: el mod de shaders que sirve en cada perfil (Iris u Oculus; null = ninguno). */
+  let shaderFor = $state<Record<string, ShaderMod | null>>({});
   /** Data packs: mundos de cada perfil y el elegido. */
   let worlds = $state<Record<string, World[]>>({});
   let worldPick = $state<Record<string, string>>({});
@@ -40,15 +43,19 @@
     store.loadManifest();
     api.modrinthCompat(hit.projectId).then((c) => (compat = c), (e) => (error = String(e)));
     for (const p of store.profiles) {
-      api.contentList(p.id).then((list) => {
-        const it = list.find((i) => i.projectId === hit.projectId);
-        pstate[p.id] = { has: !!it, iris: irisState(list), world: it?.world };
+      const lists = api.contentList(p.id).then((list) => {
+        const mine = list.filter((i) => i.projectId === hit.projectId);
+        pstate[p.id] = { has: mine.some((i) => !i.world), worlds: mine.flatMap((i) => (i.world ? [i.world] : [])), iris: irisState(list), sm: shaderModInstalled(list) };
       }).catch(() => {});
+      if (kind === "shader") shaderModFor(p).then((m) => (shaderFor[p.id] = m));
       if (kind === "datapack") {
-        api.worldsList(p.id).then((v) => {
+        api.worldsList(p.id).then(async (v) => {
           const ws = [...v.worlds].sort((a, b) => b.lastPlayed - a.lastPlayed);
           worlds[p.id] = ws;
-          if (ws.length) worldPick[p.id] = ws[0].folder;
+          await lists;
+          // El más reciente que todavía no lo tenga.
+          const taken = pstate[p.id]?.worlds ?? [];
+          worldPick[p.id] = (ws.find((w) => !taken.includes(w.folder)) ?? ws[0])?.folder;
         }).catch(() => (worlds[p.id] = []));
       }
     }
@@ -71,7 +78,15 @@
   const worldName = (p: Profile, folder?: string) => worlds[p.id]?.find((w) => w.folder === folder)?.name ?? folder ?? "";
 
   /** Por qué no sirve un perfil (null = sirve). */
+  /** Data pack que ya está en todos los mundos del perfil. */
+  const everyWorld = (p: Profile) => !!worlds[p.id]?.length && worlds[p.id].every((w) => pstate[p.id]?.worlds.includes(w.folder));
+  /** Shaders: el mod que hay que sumar (null si ya hay uno activo o apagado, o si no hay ninguno). */
+  const shaderToAdd = (p: Profile) => (kind === "shader" && pstate[p.id]?.iris === "missing" ? shaderFor[p.id] ?? null : null);
+
   function reason(p: Profile): string | null {
+    if (kind === "shader" && p.loader !== "vanilla" && pstate[p.id]?.iris === "missing" && shaderFor[p.id] === null) {
+      return t(`No hay mod de shaders para ${LOADER_NAMES[p.loader] ?? p.loader} ${p.mcVersion}`, `No shader mod for ${LOADER_NAMES[p.loader] ?? p.loader} ${p.mcVersion}`);
+    }
     if (kind === "datapack") {
       if (asMod(p)) return null;
       if (!(compat?.datapack ?? []).includes(p.mcVersion)) return t(`No hay versión para Minecraft ${p.mcVersion}`, `No version for Minecraft ${p.mcVersion}`);
@@ -106,19 +121,23 @@
   async function installTo(p: Profile) {
     busy[p.id] = true;
     try {
-      // Los shaders no se ven sin Iris: se instala (o activa) junto con el shader.
+      // Los shaders no se ven sin su mod (Iris; Oculus en Forge): se instala (o activa) con el shader.
       const s = pstate[p.id];
       const extra: string[] = [];
-      if (kind === "shader" && p.loader !== "forge" && s?.iris !== "ok") {
-        if (s?.iris === "off") await api.contentToggle(p.id, IRIS_ID, true);
-        else extra.push(...(await api.modrinthInstall(p.id, IRIS_ID)));
-      }
+      if (kind === "shader" && s?.iris === "off" && s.sm) await api.contentToggle(p.id, s.sm.id, true);
+      const add = shaderToAdd(p);
+      if (add) extra.push(...(await api.modrinthInstall(p.id, add.id)));
       const world = inWorld(p) ? worldPick[p.id] : null;
       if (inWorld(p) && !world) throw t("Elegí un mundo", "Pick a world");
       const got = await api.modrinthInstall(p.id, hit.projectId, world);
       const others = [...extra, ...got].filter((x) => x !== hit.title);
       done[p.id] = world ? t(`Instalado en ${worldName(p, world)}`, `Installed in ${worldName(p, world)}`) : others.length ? t(`Instalado, con ${others.join(", ")}`, `Installed, with ${others.join(", ")}`) : t("Instalado", "Installed");
-      pstate[p.id] = { has: true, iris: kind === "shader" ? "ok" : (s?.iris ?? "missing"), world: world ?? undefined };
+      pstate[p.id] = {
+        has: s?.has || !world,
+        worlds: world ? [...(s?.worlds ?? []), world] : (s?.worlds ?? []),
+        iris: kind === "shader" ? "ok" : (s?.iris ?? "missing"),
+        sm: add ?? s?.sm ?? null,
+      };
     } catch (e) {
       store.banner = { kind: "warn", text: String(e) };
     } finally {
@@ -133,7 +152,8 @@
     try {
       const p = await api.createProfile(`${LOADER_NAMES[s.loader]} ${s.mc}`, s.mc, s.loader);
       await store.refresh();
-      pstate[p.id] = { has: false, iris: "missing" };
+      pstate[p.id] = { has: false, worlds: [], iris: "missing", sm: null };
+      shaderFor[p.id] = kind === "shader" ? await shaderModFor(p) : null;
       await installTo(p);
     } catch (e) {
       store.banner = { kind: "warn", text: String(e) };
@@ -174,12 +194,12 @@
             <ProfileIcon {p} size={34} radius={9} />
             <div class="pmeta">
               <span class="pname">{p.name}{#if p.id === contextId}<span class="here">{t("desde acá", "from here")}</span>{/if}</span>
-              <span class="psub">{p.mcVersion} · {loaderLabel(p)}{#if kind === "shader" && p.loader !== "forge" && s && s.iris !== "ok"} · {t("se instala Iris también", "Iris gets installed too")}{/if}{#if asMod(p)} · {t("como mod, anda en todos los mundos", "as a mod, works in every world")}{/if}</span>
+              <span class="psub">{p.mcVersion} · {loaderLabel(p)}{#if shaderToAdd(p)} · {t(`se instala ${shaderToAdd(p)?.name} también`, `${shaderToAdd(p)?.name} gets installed too`)}{:else if kind === "shader" && s?.iris === "off"} · {t(`se activa ${s.sm?.name ?? "el mod de shaders"}`, `${s.sm?.name ?? "the shader mod"} gets enabled`)}{/if}{#if asMod(p)} · {t("como mod, anda en todos los mundos", "as a mod, works in every world")}{/if}</span>
             </div>
             {#if done[p.id]}
               <span class="ok"><Icon name="check" size={13} />{done[p.id]}</span>
-            {:else if s?.has}
-              <span class="h-chip">{s.world ? t(`Ya está en ${worldName(p, s.world)}`, `Already in ${worldName(p, s.world)}`) : t("Ya está", "Already there")}</span>
+            {:else if inWorld(p) ? everyWorld(p) : s?.has}
+              <span class="h-chip">{inWorld(p) ? (worlds[p.id].length === 1 ? t(`Ya está en ${worldName(p, worlds[p.id][0].folder)}`, `Already in ${worldName(p, worlds[p.id][0].folder)}`) : t("Ya está en todos los mundos", "Already in every world")) : t("Ya está", "Already there")}</span>
             {:else}
               <span class="act">
               {#if inWorld(p)}
@@ -190,8 +210,9 @@
                   {#if worldMenu === p.id}
                     <div class="h-select-menu wmenu" role="listbox">
                       {#each worlds[p.id] ?? [] as w (w.folder)}
-                        <button class="h-select-opt" class:active={w.folder === worldPick[p.id]} role="option" aria-selected={w.folder === worldPick[p.id]} onclick={() => { worldPick[p.id] = w.folder; worldMenu = null; }}>
-                          <span>{w.name}</span>{#if w.folder === worldPick[p.id]}<Icon name="check" size={13} />{:else}<span></span>{/if}
+                        {@const there = s?.worlds.includes(w.folder)}
+                        <button class="h-select-opt" class:active={w.folder === worldPick[p.id]} role="option" aria-selected={w.folder === worldPick[p.id]} disabled={there} title={there ? t("Ya está en este mundo", "Already in this world") : ""} onclick={() => { worldPick[p.id] = w.folder; worldMenu = null; }}>
+                          <span>{w.name}</span>{#if there}<span class="wthere">{t("ya está", "there")}</span>{:else if w.folder === worldPick[p.id]}<Icon name="check" size={13} />{:else}<span></span>{/if}
                         </button>
                       {/each}
                     </div>
@@ -271,6 +292,8 @@
   .wsel .h-select-btn { width: 100%; justify-content: space-between; }
   .wtxt { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .wmenu { left: 0; right: auto; min-width: 100%; width: max-content; max-width: 240px; max-height: 220px; overflow-y: auto; z-index: 40; }
+  .wmenu .h-select-opt:disabled { opacity: .5; cursor: default; }
+  .wthere { font-family: var(--font-hud); font-size: 9.5px; color: var(--muted); text-transform: uppercase; }
   .wmenu .h-select-opt { display: grid; grid-template-columns: 1fr 14px; gap: 10px; font-size: 12.5px; }
   .btn-txt:disabled { opacity: .5; cursor: default; }
 </style>

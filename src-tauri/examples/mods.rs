@@ -28,7 +28,7 @@ async fn main() -> anyhow::Result<()> {
             return anyhow::Ok(());
         }
 
-        modrinth::set_version(&mr, &paths, &p.id, &it.project_id, &old.id, false).await?;
+        modrinth::set_version(&mr, &paths, &p.id, &it.project_id, None, &old.id, false).await?;
         let now = modrinth::list(&paths, &p.id).into_iter().find(|i| i.project_id == it.project_id).unwrap();
         let dir = paths.game_dir(&p.id).join("mods");
         let files: Vec<String> = std::fs::read_dir(&dir)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -39,7 +39,7 @@ async fn main() -> anyhow::Result<()> {
         println!("Actualizaciones: {:?}", ups.iter().map(|u| format!("{} → {} ({})", u.project_id, u.version_number, u.channel)).collect::<Vec<_>>());
         let up = ups.iter().find(|u| u.project_id == it.project_id).ok_or_else(|| anyhow::anyhow!("no detectó la actualización"))?;
 
-        modrinth::set_version(&mr, &paths, &p.id, &it.project_id, &up.version_id, false).await?;
+        modrinth::set_version(&mr, &paths, &p.id, &it.project_id, None, &up.version_id, false).await?;
         let now = modrinth::list(&paths, &p.id).into_iter().find(|i| i.project_id == it.project_id).unwrap();
         let (ups, _) = modrinth::check_updates(&mr, &paths, &p.id).await?;
         println!("Actualizado a {} · pendientes después: {}", now.version_number, ups.len());

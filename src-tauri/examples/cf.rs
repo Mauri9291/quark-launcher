@@ -56,7 +56,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Bajar a una más vieja y ver que ofrece actualizar.
     let older = vs.iter().find(|v| v.id != jei.version_id && v.channel == "release").or(vs.get(1)).unwrap();
-    cf::set_version(&paths, &forge.id, "cf:238222", &older.id).await?;
+    cf::set_version(&paths, &forge.id, "cf:238222", None, &older.id, false).await?;
     println!("cambiado a {} → en disco: {:?}", older.version_number, std::fs::read_dir(paths.game_dir(&forge.id).join("mods"))?.flatten().map(|e| e.file_name()).collect::<Vec<_>>());
     let p = profiles::get(&paths, &forge.id)?;
     let ups = cf::check_updates(&paths, &p, &modrinth::list(&paths, &forge.id)).await?;

@@ -85,6 +85,14 @@ fn serve_screenshot(app: &tauri::AppHandle, path: &str, query: &str) -> tauri::h
             Err(_) => not_found(),
         };
     }
+    // Ícono de un archivo suelto de Contenido: /localicon/<perfil>?p=<ruta dentro del juego>.
+    if let ["localicon", profile] = parts.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        let rel = query.split('&').find_map(|kv| kv.strip_prefix("p=")).map(|v| percent_decode(&v.replace('+', " "))).unwrap_or_default();
+        return match mc::local::icon(&state.paths, profile, &rel) {
+            Some(bytes) => tauri::http::Response::builder().header("Content-Type", mc::modicons::mime(&bytes)).header("Cache-Control", "max-age=300").body(bytes).unwrap(),
+            None => not_found(),
+        };
+    }
     // Iconos: /mcicon/<textura> y /icon/<perfil> (imagen propia).
     if let [kind, key] = parts.as_slice() {
         let r = match kind.as_str() {
@@ -242,6 +250,7 @@ pub fn run() {
             commands::modpack_file_summary,
             commands::modpack_install,
             commands::import_scan,
+            commands::import_pick_folder,
             commands::import_sizes,
             commands::import_profile,
             commands::open_url,

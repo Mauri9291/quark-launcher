@@ -2,7 +2,7 @@
   import { t } from "$lib/i18n.svelte";
   // Contenido de un perfil: activar, quitar, elegir versión y buscar/aplicar actualizaciones.
   import Icon from "./Icon.svelte";
-  import { api, IRIS_ID, irisState, isCf, modIconUrl, type MissingFile, type ContentItem, type ContentKind, type ContentUpdate, type Profile, type VersionOpt } from "$lib/api";
+  import { api, irisState, isCf, isLocal, shaderModFor, shaderModInstalled, type ShaderMod, modIconUrl, type MissingFile, type ContentItem, type ContentKind, type ContentUpdate, type Profile, type VersionOpt } from "$lib/api";
   import { loaderLabel, store } from "$lib/store.svelte";
 
   // `kind` = pestaña abierta (Mods · Resource packs · Shaders); ProfileView la usa para que
@@ -25,8 +25,16 @@
     get shader() { return t("Todavía no tiene shaders.", "No shaders yet."); },
     get datapack() { return t("Todavía no tiene data packs. Van dentro de un mundo: al instalar uno desde Explorar elegís cuál.", "No data packs yet. They go inside a world: you pick which one when installing from Explore."); },
   };
+  /** Explicación del chip "Externo": de dónde sale y qué se pudo saber del archivo. */
+  function externalNote(it: ContentItem): string {
+    const known = it.title !== it.file.replace(/\.(jar|zip)$/, "");
+    const who = known ? t(` Según el propio archivo es ${it.title}${it.versionNumber ? ` ${it.versionNumber}` : ""}${it.author ? `, de ${it.author}` : ""}.`, ` The file itself says it’s ${it.title}${it.versionNumber ? ` ${it.versionNumber}` : ""}${it.author ? `, by ${it.author}` : ""}.`) : "";
+    return t(`Archivo copiado a mano a la carpeta: no se encontró en Modrinth ni en CurseForge, así que no tiene actualizaciones ni otras versiones.${who}`, `File copied into the folder by hand: it isn’t on Modrinth or CurseForge, so it has no updates or other versions.${who}`);
+  }
+  /** Identidad de una fila: el proyecto y, en un data pack, su mundo (puede estar en varios). */
+  const key = (x: { projectId: string; world?: string | null }) => (x.world ? `${x.projectId}@${x.world}` : x.projectId);
   const count = (k: ContentKind) => items.filter((i) => i.kind === k).length;
-  const pendingOf = (k: ContentKind) => (updates ? items.filter((i) => i.kind === k && updates![i.projectId] && !updates![i.projectId].blocked).length : 0);
+  const pendingOf = (k: ContentKind) => (updates ? items.filter((i) => i.kind === k && updates![key(i)] && !updates![key(i)].blocked).length : 0);
   const CHANNEL: Record<string, string> = { beta: "Beta", get alpha() { return t("Alfa", "Alpha"); } };
 
   let items = $state<ContentItem[]>([]);
@@ -81,24 +89,34 @@
   const ofKind = $derived(items.filter((i) => i.kind === kind));
   const list = $derived(ofKind.filter((i) => !filter.trim() || i.title.toLowerCase().includes(filter.trim().toLowerCase())));
   // Las bloqueadas (ninguna versión más nueva anda con los demás mods) no cuentan como pendientes.
-  const pending = $derived(updates ? ofKind.filter((i) => updates![i.projectId] && !updates![i.projectId].blocked) : []);
-  const blockedCount = $derived(updates ? ofKind.filter((i) => updates![i.projectId]?.blocked).length : 0);
-  const stable = $derived(pending.filter((i) => updates![i.projectId].channel === "release"));
+  const pending = $derived(updates ? ofKind.filter((i) => updates![key(i)] && !updates![key(i)].blocked) : []);
+  const blockedCount = $derived(updates ? ofKind.filter((i) => updates![key(i)]?.blocked).length : 0);
+  const stable = $derived(pending.filter((i) => updates![key(i)].channel === "release"));
 
-  // Shaders sin Iris: quedan instalados pero el juego no los usa.
+  // Shaders sin su mod (Iris; Oculus en Forge): quedan instalados pero el juego no los usa.
   const iris = $derived(irisState(items));
+  /** El mod de shaders que sirve para este perfil (null: no hay para esta versión y cargador). */
+  let shaderMod = $state<ShaderMod | null | undefined>(undefined);
+  $effect(() => {
+    const id = p.id;
+    shaderMod = undefined;
+    shaderModFor(p).then((m) => id === p.id && (shaderMod = m));
+  });
+  const installedMod = $derived(shaderModInstalled(items));
+  const smName = $derived(installedMod?.name ?? shaderMod?.name ?? "Iris");
   let irisBusy = $state(false);
   async function fixIris() {
     irisBusy = true;
     note = null;
     try {
-      if (iris === "off") {
-        await api.contentToggle(p.id, IRIS_ID, true);
-        note = t("Iris activado.", "Iris enabled.");
-      } else {
-        const done = await api.modrinthInstall(p.id, IRIS_ID);
-        const extra = done.filter((t) => !t.startsWith("Iris"));
-        note = extra.length ? t(`Iris instalado, con ${extra.join(", ")}.`, `Iris installed, with ${extra.join(", ")}.`) : t("Iris instalado.", "Iris installed.");
+      if (iris === "off" && installedMod) {
+        await api.contentToggle(p.id, installedMod.id, true);
+        note = t(`${installedMod.name} activado.`, `${installedMod.name} enabled.`);
+      } else if (shaderMod) {
+        const m = shaderMod;
+        const done = await api.modrinthInstall(p.id, m.id);
+        const extra = done.filter((t) => !t.startsWith(m.name));
+        note = extra.length ? t(`${m.name} instalado, con ${extra.join(", ")}.`, `${m.name} installed, with ${extra.join(", ")}.`) : t(`${m.name} instalado.`, `${m.name} installed.`);
       }
       await load();
     } catch (e) {
@@ -165,7 +183,7 @@
     try {
       const c = await api.contentCheckUpdates(id, force);
       if (id !== p.id) return; // se cambió de perfil mientras tanto
-      updates = Object.fromEntries(c.updates.map((u) => [u.projectId, u]));
+      updates = Object.fromEntries(c.updates.map((u) => [key(u), u]));
       checkedAt = c.checkedAt;
     } catch (e) {
       // Sola (sin red) no molesta con un aviso; a pedido sí.
@@ -188,10 +206,10 @@
   async function setVersion(it: ContentItem, versionId: string, strict = false) {
     menuFor = null;
     if (versionId === it.versionId) return;
-    busy[it.projectId] = true;
+    busy[key(it)] = true;
     const prev = { id: it.versionId, number: it.versionNumber };
     try {
-      const res = await api.contentSetVersion(p.id, it.projectId, versionId, strict);
+      const res = await api.contentSetVersion(p.id, it.projectId, versionId, strict, it.world ?? null);
       if (res.added.length) note = t(`${it.title} necesitaba ${res.added.join(", ")}: se instaló también.`, `${it.title} needed ${res.added.join(", ")}: it was installed too.`);
       if (res.warning) {
         store.banner = {
@@ -201,22 +219,22 @@
           action: {
             label: t(`Revertir a ${prev.number}`, `Revert to ${prev.number}`),
             run: async () => {
-              const cur = items.find((i) => i.projectId === it.projectId);
+              const cur = items.find((i) => key(i) === key(it));
               if (cur) await setVersion(cur, prev.id);
             },
           },
         };
       }
       if (updates) {
-        const u = updates[it.projectId];
-        if (u && u.versionId === versionId) delete updates[it.projectId];
+        const u = updates[key(it)];
+        if (u && u.versionId === versionId) delete updates[key(it)];
       }
       for (const k of Object.keys(versions)) if (k.startsWith(it.projectId + ":")) delete versions[k];
       await load();
     } catch (e) {
       store.banner = { kind: "warn", text: strict ? t(`${it.title} no se actualizó: ${e}. No se tocó nada.`, `${it.title} wasn’t updated: ${e}. Nothing was changed.`) : String(e) };
     } finally {
-      busy[it.projectId] = false;
+      busy[key(it)] = false;
     }
   }
 
@@ -227,17 +245,17 @@
     let ok = 0;
     const skipped: string[] = [];
     for (const it of stable) {
-      const u = updates?.[it.projectId];
+      const u = updates?.[key(it)];
       if (!u) continue;
-      busy[it.projectId] = true;
+      busy[key(it)] = true;
       try {
-        await api.contentSetVersion(p.id, it.projectId, u.versionId, true);
-        if (updates) delete updates[it.projectId];
+        await api.contentSetVersion(p.id, it.projectId, u.versionId, true, it.world ?? null);
+        if (updates) delete updates[key(it)];
         ok++;
       } catch (e) {
         skipped.push(`${it.title} (${e})`);
       } finally {
-        busy[it.projectId] = false;
+        busy[key(it)] = false;
       }
     }
     applyingAll = false;
@@ -249,17 +267,17 @@
   }
 
   async function openMenu(it: ContentItem) {
-    if (menuFor === it.projectId) {
+    if (menuFor === key(it)) {
       menuFor = null;
       return;
     }
-    menuFor = it.projectId;
+    menuFor = key(it);
     await loadVersions(it.projectId);
   }
 
   async function toggle(it: ContentItem) {
     try {
-      await api.contentToggle(p.id, it.projectId, !it.enabled);
+      await api.contentToggle(p.id, it.projectId, !it.enabled, it.world ?? null);
     } catch (e) {
       store.banner = { kind: "warn", text: String(e) };
     }
@@ -268,8 +286,8 @@
 
   async function remove(it: ContentItem) {
     try {
-      await api.contentRemove(p.id, it.projectId);
-      if (updates) delete updates[it.projectId];
+      await api.contentRemove(p.id, it.projectId, it.world ?? null);
+      if (updates) delete updates[key(it)];
     } catch (e) {
       store.banner = { kind: "warn", text: String(e) };
     }
@@ -331,11 +349,17 @@
 {#if kind === "shader" && p.loader !== "vanilla" && iris !== "ok"}
   <div class="iris">
     <Icon name="warn" size={14} />
-    <span>{iris === "off" ? t("Iris está desactivado: los shaders no se van a ver.", "Iris is disabled: shaders won’t show.") : t("Los shaders necesitan el mod Iris, y este perfil no lo tiene.", "Shaders need the Iris mod, and this profile doesn’t have it.")}</span>
+    <span>
+      {#if iris === "off"}{t(`${smName} está desactivado: los shaders no se van a ver.`, `${smName} is disabled: shaders won’t show.`)}
+      {:else if shaderMod === null}{t(`Los shaders necesitan un mod de shaders, y no hay uno en Modrinth para ${loaderLabel(p)} ${p.mcVersion}.`, `Shaders need a shader mod, and Modrinth has none for ${loaderLabel(p)} ${p.mcVersion}.`)}
+      {:else}{t(`Los shaders necesitan el mod ${smName}, y este perfil no lo tiene.`, `Shaders need the ${smName} mod, and this profile doesn’t have it.`)}{/if}
+    </span>
     <span class="spacer"></span>
-    <button class="btn-txt" disabled={irisBusy || locked} onclick={fixIris}>
-      {#if iris === "off"}{irisBusy ? t("Activando…", "Enabling…") : t("Activar Iris", "Enable Iris")}{:else}<Icon name="download" size={13} stroke={2} />{irisBusy ? t("Instalando…", "Installing…") : t("Instalar Iris", "Install Iris")}{/if}
-    </button>
+    {#if iris === "off" || shaderMod}
+      <button class="btn-txt" disabled={irisBusy || locked} onclick={fixIris}>
+        {#if iris === "off"}{irisBusy ? t("Activando…", "Enabling…") : t(`Activar ${smName}`, `Enable ${smName}`)}{:else}<Icon name="download" size={13} stroke={2} />{irisBusy ? t("Instalando…", "Installing…") : t(`Instalar ${smName}`, `Install ${smName}`)}{/if}
+      </button>
+    {/if}
   </div>
 {/if}
 
@@ -370,38 +394,45 @@
 
   <div class="head lbl"><span></span><span>{t("Nombre", "Name")}</span><span>{t("Autor", "Author")}</span><span>{t("Versión", "Version")}</span><span>{t("Publicada", "Published")}</span><span></span><span></span></div>
   <div class="mods">
-    {#each list as it (it.projectId)}
-      {@const up = updates?.[it.projectId]}
-      <div class="mod" class:off={!it.enabled} class:busy={busy[it.projectId]}>
-        {#if it.iconUrl}<img class="mico" src={modIconUrl(it.projectId, it.iconUrl)} alt="" loading="lazy" />{:else}<div class="pico" style="--s:34px;--h:{(it.title.charCodeAt(0) * 37) % 360}">{it.title[0]}</div>{/if}
+    {#each list as it (key(it))}
+      {@const up = updates?.[key(it)]}
+      <div class="mod" class:off={!it.enabled} class:busy={busy[key(it)]}>
+        {#if it.iconUrl}<img class="mico" src={isLocal(it.projectId) ? it.iconUrl : modIconUrl(it.projectId, it.iconUrl)} alt="" loading="lazy" />{:else}<div class="pico" style="--s:34px;--h:{(it.title.charCodeAt(0) * 37) % 360}">{it.title[0]}</div>{/if}
         <div class="mname">
           <div class="t">
             <span>{it.title}</span>
             {#if it.world}{@const wn = worldNames[it.world] ?? it.world}<span class="wchip" title={t(`Está en el mundo «${wn}»`, `It’s in the world “${wn}”`)}>{wn}</span>{/if}
-            <button class="web" title={isCf(it.projectId) ? t("Ver en CurseForge", "View on CurseForge") : t("Ver en Modrinth", "View on Modrinth")} aria-label={t(`Ver ${it.title} en la web`, `View ${it.title} on the web`)} onclick={() => api.openModrinth(it.projectId)}><Icon name="external" size={12} /></button>
+            {#if isLocal(it.projectId)}
+              <span class="ext" title={externalNote(it)}>{t("Externo", "External")}</span>
+            {:else}
+              <button class="web" title={isCf(it.projectId) ? t("Ver en CurseForge", "View on CurseForge") : t("Ver en Modrinth", "View on Modrinth")} aria-label={t(`Ver ${it.title} en la web`, `View ${it.title} on the web`)} onclick={() => api.openModrinth(it.projectId)}><Icon name="external" size={12} /></button>
+            {/if}
           </div>
           {#if up?.blocked}
             <div class="mod-blk" title={t(`La más nueva (${up.blocked}). Quark no la ofrece para no romper el perfil.`, `The newest (${up.blocked}). Quark doesn’t offer it so the profile doesn’t break.`)}>
               <Icon name="warn" size={12} />Sin actualización compatible
             </div>
           {:else if up}
-            <button class="mod-up" disabled={busy[it.projectId] || locked} onclick={() => setVersion(it, up.versionId, true)} title={up.skipped ? t(`Actualizar a ${up.versionNumber}. Se salteó la ${up.skipped}.`, `Update to ${up.versionNumber}. Skipped ${up.skipped}.`) : t(`Actualizar a ${up.versionNumber}`, `Update to ${up.versionNumber}`)}>
-              <span class="h-led"></span>{busy[it.projectId] ? t("Actualizando…", "Updating…") : t(`Actualizar a ${up.versionNumber}`, `Update to ${up.versionNumber}`)}
+            <button class="mod-up" disabled={busy[key(it)] || locked} onclick={() => setVersion(it, up.versionId, true)} title={up.skipped ? t(`Actualizar a ${up.versionNumber}. Se salteó la ${up.skipped}.`, `Update to ${up.versionNumber}. Skipped ${up.skipped}.`) : t(`Actualizar a ${up.versionNumber}`, `Update to ${up.versionNumber}`)}>
+              <span class="h-led"></span>{busy[key(it)] ? t("Actualizando…", "Updating…") : t(`Actualizar a ${up.versionNumber}`, `Update to ${up.versionNumber}`)}
               {#if CHANNEL[up.channel]}<span class="chan">{CHANNEL[up.channel]}</span>{/if}
             </button>
           {:else}
-            <div class="sub small">{KIND_LABEL[it.kind] ?? it.kind}{it.dependency ? t(" · dependencia", " · dependency") : ""}</div>
+            <div class="sub small">{isLocal(it.projectId) && it.title !== it.file.replace(/\.(jar|zip)$/, "") ? it.file : `${KIND_LABEL[it.kind] ?? it.kind}${it.dependency ? t(" · dependencia", " · dependency") : ""}`}</div>
           {/if}
         </div>
 
         <span class="cell author" title={it.author ?? ""}>{it.author ?? "—"}</span>
 
+        {#if isLocal(it.projectId)}
+        <span class="cell vplain" title={t("Versión que dice el archivo", "Version stated by the file")}>{it.versionNumber || "—"}</span>
+        {:else}
         <div class="h-select compact vsel">
-          <button class="h-select-btn" class:open={menuFor === it.projectId} disabled={busy[it.projectId] || locked} onclick={() => openMenu(it)} title={t("Elegir versión", "Pick version")}>
-            <span class="vtxt">{busy[it.projectId] && !up ? t("Cambiando…", "Changing…") : it.versionNumber}</span>
+          <button class="h-select-btn" class:open={menuFor === key(it)} disabled={busy[key(it)] || locked} onclick={() => openMenu(it)} title={t("Elegir versión", "Pick version")}>
+            <span class="vtxt">{busy[key(it)] && !up ? t("Cambiando…", "Changing…") : it.versionNumber}</span>
             <span class="h-select-chev"><Icon name="chev" size={12} /></span>
           </button>
-          {#if menuFor === it.projectId}
+          {#if menuFor === key(it)}
             <div class="h-select-menu vmenu" role="listbox">
               <div class="vlist">
                 {#if !versions[vkey(it.projectId)]}
@@ -430,6 +461,7 @@
             </div>
           {/if}
         </div>
+        {/if}
 
         <span class="cell date" title={it.published ?? ""}>{fecha(it.published) || "—"}</span>
         <button class="h-toggle" role="switch" aria-checked={it.enabled} aria-label={t(`Activar ${it.title}`, `Enable ${it.title}`)} disabled={locked} onclick={() => toggle(it)}></button>
@@ -482,6 +514,8 @@
   .mod:hover .web, .web:focus-visible { opacity: 1; }
   .web:hover { color: var(--accent-text); background: rgba(255,255,255,.06); }
   .small { font-size: 11px; font-weight: 400; }
+  .ext { flex: none; font-family: var(--font-hud); font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; padding: 1px 7px; border-radius: var(--r-pill); color: var(--signal-ai-text); background: color-mix(in srgb, var(--signal-ai) 10%, transparent); border: 1px solid color-mix(in srgb, var(--signal-ai) 35%, transparent); cursor: help; }
+  .vplain { font-family: var(--font-hud); font-size: 10.5px; padding-left: 10px; }
   .t .wchip { flex: none; max-width: 140px; font-size: 10px; font-weight: 600; padding: 1px 7px; border-radius: var(--r-pill); color: var(--muted); background: rgba(255,255,255,.05); border: 1px solid var(--line-soft); }
   .mod-up { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--accent-text); padding: 0; align-self: flex-start; white-space: nowrap; max-width: 100%; overflow: hidden; }
   .mod-up .h-led, .mod-up .chan { flex: none; }

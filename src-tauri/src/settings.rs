@@ -27,6 +27,8 @@ pub struct Settings {
     pub reduce_motion: bool,
     /// es · en. Nada = todavía no se eligió (se toma el de Windows).
     pub language: Option<String>,
+    /// Carpetas de otros launchers elegidas a mano en Importar (Prism portable, MultiMC…).
+    pub import_dirs: Vec<String>,
 }
 
 impl Default for Settings {
@@ -41,6 +43,7 @@ impl Default for Settings {
             accent_hue: None,
             reduce_motion: false,
             language: None,
+            import_dirs: Vec::new(),
         }
     }
 }

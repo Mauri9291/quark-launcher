@@ -39,7 +39,7 @@ const content = new Map<string, ContentItem[]>();
 const mockChecks = new Map<string, { checkedAt: number; updates: ContentUpdate[] }>();
 function mockUpdates(pid: string): ContentUpdate[] {
   return (content.get(pid) ?? [])
-    .filter((i) => i.versionId !== "v3")
+    .filter((i) => i.versionId !== "v3" && !i.projectId.startsWith("local:"))
     .map((i, n) => ({ projectId: i.projectId, versionId: n % 3 === 1 ? "v2b" : "v3", versionNumber: n % 3 === 1 ? "0.7.3-beta.1" : "0.7.3", channel: n % 3 === 1 ? "beta" : "release", skipped: n % 3 === 2 ? "0.7.4 no anda con Iris 1.11.7" : null, blocked: n % 3 === 1 ? "0.7.3-beta.1 no anda con Iris 1.11.7" : null }));
 }
 // Contenido de ejemplo del perfil "survival": mods, resource packs y shaders (para ver las pestañas).
@@ -54,6 +54,9 @@ function mockUpdates(pid: string): ContentUpdate[] {
     it("rp2", "Stay True", "resourcepack", "v3", "haighyorkie"),
     it("sh1", "Complementary Reimagined", "shader", "v1", "EminGT"),
     it("sh2", "BSL Shaders", "shader", "v3", "capttatsu"),
+    // Sueltos (copiados a mano): uno que el jar identifica y uno que no.
+    { projectId: "local:mod:mi-mod-1.2.jar", versionId: "", title: "Mi Mod", versionNumber: "1.2", kind: "mod", file: "mi-mod-1.2.jar", iconUrl: null, enabled: true, dependency: false, author: "Mauri", published: null },
+    { projectId: "local:mod:cosa-rara.jar", versionId: "", title: "cosa-rara", versionNumber: "", kind: "mod", file: "cosa-rara.jar", iconUrl: null, enabled: false, dependency: false, author: null, published: null },
   ]);
 }
 
@@ -155,6 +158,7 @@ async function fakeInstall(id: string) {
   if (p) p.installed = true;
 }
 
+let mockPicked = false;
 const worldPins = new Map<string, Set<string>>();
 const serverLists = new Map<string, { name: string; address: string; icon: string | null }[]>();
 /** Servidores de ejemplo: Survival tiene tres (uno lejos y uno apagado). */
@@ -451,8 +455,13 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
         f("prism", "All the Mods 9", "1.20.1", "forge", "47.2.0", 412, 2, 9),
         f("curseforge", "Better MC", "1.20.1", "fabric", "0.15.7", 230, 1, 30),
         f("prism", "Viejo 1.12", "1.12.2", "liteloader", "1.12.2", 12, 3, 400),
+        ...(mockPicked ? [f("multimc", "Pack portable", "1.21.1", "neoforge", "21.1.77", 140, 4, 5)] : []),
       ] as T;
     }
+    case "import_pick_folder":
+      await wait(500);
+      mockPicked = true;
+      return invoke("import_scan") as Promise<T>;
     case "import_sizes":
       await new Promise((r) => setTimeout(r, 400));
       return { base: 344e6, worlds: 14.6e9, backups: 1.9e9, screenshots: 318e6, skipped: 5.3e9 } as T;
