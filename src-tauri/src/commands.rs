@@ -1090,6 +1090,8 @@ pub async fn content_versions(state: State<'_, AppState>, profile_id: String, pr
 
 #[tauri::command]
 pub async fn content_enrich(state: State<'_, AppState>, profile_id: String) -> Res<Vec<modrinth::Item>> {
+    // Lo copiado a mano o importado que todavía no está en Contenido. Sin conexión no frena.
+    let _ = modrinth::adopt(&state.modrinth, &state.paths, &profile_id).await;
     modrinth::enrich(&state.modrinth, &state.paths, &profile_id).await.map_err(err)
 }
 
@@ -1364,6 +1366,11 @@ pub async fn import_profile(app: AppHandle, state: State<'_, AppState>, game_dir
         .await
         .map_err(anyhow::Error::from)
         .and_then(|r| r);
+        // Los mods importados, a Contenido (por SHA-1 en Modrinth). Sin conexión se hace al abrir
+        // Contenido.
+        if result.is_ok() && modrinth::adopt(&state.modrinth, &state.paths, &id).await.is_ok() {
+            let _ = modrinth::enrich(&state.modrinth, &state.paths, &id).await;
+        }
         let mut error = result.as_ref().err().map(err_ref);
         if let Some(e) = error.as_mut() {
             if profiles::delete(&state.paths, &id).is_err() {

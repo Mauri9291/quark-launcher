@@ -92,14 +92,17 @@
     items = await api.contentList(p.id);
     // Al abrir el perfil: la primera pestaña que tenga algo (o la única, en Vanilla).
     if (first || !tabs.some((t) => t.key === kind)) kind = tabs.find((t) => count(t.key) > 0)?.key ?? tabs[0].key;
-    // Lo que trajo un modpack (sin título real, ícono ni versión) o lo instalado antes de que
-    // existieran autor y fecha se completa una vez desde Modrinth.
-    // No mientras instala: el modpack todavía está escribiendo content.json.
-    if (!locked && items.some((i) => !i.versionNumber || !i.author || !i.published)) {
+    // Siempre (no mientras instala: el modpack todavía está escribiendo content.json):
+    // - suma lo que está en disco y no en la lista (importado de otro launcher o copiado a mano),
+    //   si Modrinth lo reconoce por su SHA-1;
+    // - completa título, ícono, versión y autor de lo que trajo un modpack.
+    if (!locked) {
       try {
+        const before = items.length;
         items = await api.contentEnrich(p.id);
+        if (first && items.length !== before) kind = tabs.find((t) => count(t.key) > 0)?.key ?? tabs[0].key;
       } catch {
-        /* sin conexión: quedan vacíos */
+        /* sin conexión: queda lo que había */
       }
     }
   }

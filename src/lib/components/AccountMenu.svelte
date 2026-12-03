@@ -89,6 +89,5 @@
   .line { height: 1px; background: var(--line); margin: 5px 2px; }
   .out { color: var(--signal-danger-text); }
   .out :global(svg) { color: var(--signal-danger-text); }
-  .confirm { width: 420px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
   .m-actions { display: flex; justify-content: flex-end; gap: 8px; }
 </style>

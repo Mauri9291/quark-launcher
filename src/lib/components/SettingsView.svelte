@@ -398,6 +398,5 @@
   .sec :global(svg) { color: var(--accent); filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), .6)); margin-top: 1px; }
   .sec b { font-weight: 600; }
   .sec span { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.45; }
-  .confirm { width: 420px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
   .m-actions { display: flex; justify-content: flex-end; gap: 8px; }
 </style>

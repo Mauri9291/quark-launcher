@@ -501,5 +501,4 @@
   .inherited { opacity: .55; }
   .link { font-size: inherit; color: var(--accent-text); padding: 0; }
   .link:hover { text-decoration: underline; }
-  .confirm { width: 420px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
 </style>

@@ -349,6 +349,5 @@
   .ctile .nm { font-size: 11.5px; }
   .cfront { width: 40px; height: 64px; border-radius: 4px; background-size: 256px 128px; background-position: -4px -4px; image-rendering: pixelated; box-shadow: 0 4px 10px rgba(0,0,0,.4), 0 0 0 1px rgba(255,255,255,.08); }
   .cfront.none { display: grid; place-items: center; background: rgba(255,255,255,.04); color: var(--muted); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
-  .confirm { width: 420px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
   .m-actions { display: flex; justify-content: flex-end; gap: 8px; }
 </style>

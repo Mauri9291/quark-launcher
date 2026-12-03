@@ -496,6 +496,69 @@ async fn bulk(client: &reqwest::Client, endpoint: &str, ids: &[String]) -> Resul
 /// Completa título, ícono, número de versión, autor y fecha de lo que no los tiene
 /// (contenido de modpacks y lo instalado antes de que existieran esos campos).
 /// Tres pedidos en total: proyectos, versiones y equipos.
+/// Archivos de contenido que están en disco pero no en el registro (importados de otro launcher o
+/// copiados a mano): se buscan en Modrinth por SHA-1 y los que aparecen se suman a Contenido.
+/// Los que Modrinth no conoce quedan en disco (el juego los carga igual) pero no se listan.
+pub async fn adopt(client: &reqwest::Client, paths: &Paths, profile_id: &str) -> Result<usize> {
+    let known: std::collections::HashSet<String> = list(paths, profile_id).into_iter().map(|i| i.file).collect();
+    let mut by_hash: HashMap<String, (String, String, bool)> = HashMap::new(); // sha1 → (tipo, archivo, activo)
+    for (folder, kind) in [("mods", "mod"), ("resourcepacks", "resourcepack"), ("shaderpacks", "shader")] {
+        let Ok(rd) = std::fs::read_dir(paths.game_dir(profile_id).join(folder)) else { continue };
+        for e in rd.flatten() {
+            if !e.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().into_owned();
+            let (file, enabled) = match name.strip_suffix(".disabled") {
+                Some(f) => (f.to_string(), false),
+                None => (name.clone(), true),
+            };
+            let lower = file.to_lowercase();
+            // Solo jars y zips: los .txt/.rpo de al lado son ajustes de otros mods.
+            if known.contains(&file) || !(lower.ends_with(".jar") || lower.ends_with(".zip")) {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            by_hash.insert(download::sha1_hex(&bytes), (kind.to_string(), file, enabled));
+        }
+    }
+    if by_hash.is_empty() {
+        return Ok(0);
+    }
+    let hashes: Vec<&String> = by_hash.keys().collect();
+    let found: HashMap<String, Value> = client
+        .post(format!("{API}/version_files"))
+        .json(&serde_json::json!({ "hashes": hashes, "algorithm": "sha1" }))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|_| anyhow!("No hay conexión con Modrinth"))?
+        .json()
+        .await?;
+    let mut items = Vec::new();
+    for (hash, v) in found {
+        let (Some((kind, file, enabled)), Some(project_id), Some(version_id)) = (by_hash.get(&hash), v["project_id"].as_str(), v["id"].as_str()) else { continue };
+        items.push(Item {
+            project_id: project_id.into(),
+            version_id: version_id.into(),
+            title: file.trim_end_matches(".jar").trim_end_matches(".zip").to_string(),
+            version_number: String::new(),
+            kind: kind.clone(),
+            file: file.clone(),
+            icon_url: None,
+            enabled: *enabled,
+            dependency: false,
+            author: None,
+            published: None,
+        });
+    }
+    let n = items.len();
+    if n > 0 {
+        add_items(paths, profile_id, items)?;
+    }
+    Ok(n)
+}
+
 pub async fn enrich(client: &reqwest::Client, paths: &Paths, profile_id: &str) -> Result<Vec<Item>> {
     let mut items = list(paths, profile_id);
     let missing: Vec<usize> = (0..items.len()).filter(|&i| needs_enrich(&items[i])).collect();

@@ -48,6 +48,8 @@ h2 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -.01em; }
 .h-modal-back { position: absolute; z-index: 20; }
 .m-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .m-actions { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+/* Cartel de confirmación (borrar, cerrar sesión…): uno solo para toda la app. */
+.h-modal.confirm { width: 420px; max-width: calc(100vw - 40px); padding: 22px; display: flex; flex-direction: column; gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field .h-input { width: 100%; }
 
