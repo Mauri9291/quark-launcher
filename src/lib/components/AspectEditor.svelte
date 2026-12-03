@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   // Nuevo aspecto o editar uno: PNG de la skin, modelo de brazos, capa y nombre, con preview en vivo.
   import Icon from "./Icon.svelte";
   import SkinPreview from "./SkinPreview.svelte";
@@ -32,14 +33,14 @@
     (e.currentTarget as HTMLInputElement).value = "";
     if (!f) return;
     error = null;
-    if (f.size > 256 * 1024) return (error = "La skin pesa más de 256 KB: no parece una skin de Minecraft.");
+    if (f.size > 256 * 1024) return (error = t("La skin pesa más de 256 KB: no parece una skin de Minecraft.", "The skin is over 256 KB: it doesn’t look like a Minecraft skin."));
     const url = await new Promise<string>((ok, bad) => {
       const r = new FileReader();
       r.onload = () => ok(String(r.result));
       r.onerror = () => bad(r.error);
       r.readAsDataURL(f);
     });
-    if (!url.startsWith("data:image/png")) return (error = "La skin tiene que ser un PNG.");
+    if (!url.startsWith("data:image/png")) return (error = t("La skin tiene que ser un PNG.", "The skin has to be a PNG."));
     // Medidas antes de mandarla (Rust lo vuelve a revisar).
     const dims = await new Promise<[number, number]>((ok) => {
       const img = new Image();
@@ -47,7 +48,7 @@
       img.onerror = () => ok([0, 0]);
       img.src = url;
     });
-    if (!(dims[0] === 64 && (dims[1] === 64 || dims[1] === 32))) return (error = `Una skin mide 64×64 (o 64×32 las viejas) y esta mide ${dims[0]}×${dims[1]}.`);
+    if (!(dims[0] === 64 && (dims[1] === 64 || dims[1] === 32))) return (error = t(`Una skin mide 64×64 (o 64×32 las viejas) y esta mide ${dims[0]}×${dims[1]}.`, `A skin is 64×64 (or 64×32 for old ones) and this one is ${dims[0]}×${dims[1]}.`));
     localUrl = url;
     data = url.slice(url.indexOf(",") + 1);
     if (!name.trim()) name = f.name.replace(/\.png$/i, "").slice(0, 40);
@@ -86,8 +87,8 @@
 <div class="h-modal-back" role="presentation" onclick={(e) => e.target === e.currentTarget && !saving && onclose()}>
   <div class="h-modal ed" role="dialog" aria-modal="true" aria-labelledby="asp-title">
     <div class="m-head">
-      <div><span class="h-tag">{aspect ? "EDITAR ASPECTO" : "NUEVO ASPECTO"}</span><h2 id="asp-title">{name.trim() || "Sin nombre"}</h2></div>
-      <button class="h-ghost-icon" aria-label="Cerrar" onclick={onclose}><Icon name="close" size={14} /></button>
+      <div><span class="h-tag">{aspect ? t("EDITAR ASPECTO", "EDIT ASPECT") : t("NUEVO ASPECTO", "NEW ASPECT")}</span><h2 id="asp-title">{name.trim() || t("Sin nombre", "Untitled")}</h2></div>
+      <button class="h-ghost-icon" aria-label={t("Cerrar", "Close")} onclick={onclose}><Icon name="close" size={14} /></button>
     </div>
 
     <div class="body">
@@ -97,8 +98,8 @@
         {:else}
           <button class="pick-big" onclick={() => fileInput?.click()}>
             <Icon name="image" size={26} />
-            <span>Elegí el PNG de la skin</span>
-            <span class="sub">64×64 o 64×32</span>
+            <span>{t("Elegí el PNG de la skin", "Pick the skin PNG")}</span>
+            <span class="sub">{t("64×64 o 64×32", "64×64 or 64×32")}</span>
           </button>
         {/if}
       </div>
@@ -107,27 +108,27 @@
         <div class="field">
           <span class="lbl">Skin</span>
           <div class="row">
-            <button class="btn-txt" onclick={() => fileInput?.click()}><Icon name="image" size={13} />{previewSkin ? "Cambiar PNG" : "Elegir PNG"}</button>
-            {#if data}<span class="sub">PNG nuevo listo</span>{/if}
+            <button class="btn-txt" onclick={() => fileInput?.click()}><Icon name="image" size={13} />{previewSkin ? t("Cambiar PNG", "Change PNG") : t("Elegir PNG", "Pick PNG")}</button>
+            {#if data}<span class="sub">{t("PNG nuevo listo", "New PNG ready")}</span>{/if}
           </div>
           <input bind:this={fileInput} type="file" accept="image/png" hidden onchange={pick} />
         </div>
         <div class="field">
-          <span class="lbl">Nombre</span>
-          <input class="h-input" bind:value={name} maxlength="40" placeholder="Por ejemplo: Invierno" />
+          <span class="lbl">{t("Nombre", "Name")}</span>
+          <input class="h-input" bind:value={name} maxlength="40" placeholder={t("Por ejemplo: Invierno", "For example: Winter")} />
         </div>
         <div class="field">
-          <span class="lbl">Brazos</span>
+          <span class="lbl">{t("Brazos", "Arms")}</span>
           <div class="h-segment">
-            <button class="h-segment-btn" class:active={variant === "classic"} onclick={() => (variant = "classic")}>Clásicos</button>
-            <button class="h-segment-btn" class:active={variant === "slim"} onclick={() => (variant = "slim")}>Finitos</button>
+            <button class="h-segment-btn" class:active={variant === "classic"} onclick={() => (variant = "classic")}>{t("Clásicos", "Classic")}</button>
+            <button class="h-segment-btn" class:active={variant === "slim"} onclick={() => (variant = "slim")}>{t("Finitos", "Slim")}</button>
           </div>
         </div>
         <div class="field">
-          <span class="lbl">Capa</span>
+          <span class="lbl">{t("Capa", "Cape")}</span>
           <div class="capes">
             <button class="cape" class:on={capeId === null} onclick={() => (capeId = null)}>
-              <span class="cimg none"><Icon name="close" size={12} /></span><span>Sin capa</span>
+              <span class="cimg none"><Icon name="close" size={12} /></span><span>{t("Sin capa", "No cape")}</span>
               {#if capeId === null}<Icon name="check" size={13} />{/if}
             </button>
             {#each capes as c (c.id)}
@@ -137,7 +138,7 @@
               </button>
             {/each}
           </div>
-          {#if !capes.length}<p class="sub small">Esta cuenta no tiene capas (o no se pudieron consultar).</p>{/if}
+          {#if !capes.length}<p class="sub small">{t("Esta cuenta no tiene capas (o no se pudieron consultar).", "This account has no capes (or they couldn’t be checked).")}</p>{/if}
         </div>
       </div>
     </div>
@@ -145,8 +146,8 @@
     {#if error}<p class="err">{error}</p>{/if}
 
     <div class="m-actions">
-      <button class="btn-txt" onclick={onclose} disabled={saving}>Cancelar</button>
-      <button class="h-primary wide" disabled={!canSave} onclick={save}>{saving ? "Guardando…" : "Guardar"}</button>
+      <button class="btn-txt" onclick={onclose} disabled={saving}>{t("Cancelar", "Cancel")}</button>
+      <button class="h-primary wide" disabled={!canSave} onclick={save}>{saving ? t("Guardando…", "Saving…") : t("Guardar", "Save")}</button>
     </div>
   </div>
 </div>

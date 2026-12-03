@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import { api } from "$lib/api";
   import { LOADER_NAMES, store } from "$lib/store.svelte";
@@ -92,27 +93,27 @@
 
 <div class="m-head">
   <div class="head-l">
-    <button class="h-ghost-icon" aria-label="Volver" title="Volver" onclick={onback}><Icon name="back" size={15} /></button>
-    <div><span class="h-tag">PERFIL VACÍO</span><h2 id="np-title">{LOADER_NAMES[loader]}</h2></div>
+    <button class="h-ghost-icon" aria-label={t("Volver", "Back")} title={t("Volver", "Back")} onclick={onback}><Icon name="back" size={15} /></button>
+    <div><span class="h-tag">{t("PERFIL VACÍO", "EMPTY PROFILE")}</span><h2 id="np-title">{LOADER_NAMES[loader]}</h2></div>
   </div>
-  <button class="h-ghost-icon" aria-label="Cerrar" onclick={close}><Icon name="close" size={14} /></button>
+  <button class="h-ghost-icon" aria-label={t("Cerrar", "Close")} onclick={close}><Icon name="close" size={14} /></button>
 </div>
 
 <div class="field">
-  <span class="lbl">Nombre</span>
+  <span class="lbl">{t("Nombre", "Name")}</span>
   <input class="h-input" bind:value={name} oninput={() => (nameTouched = true)} maxlength="60" />
 </div>
 
 <div class="field">
-  <span class="lbl">Versión</span>
+  <span class="lbl">{t("Versión", "Version")}</span>
   <div class="h-select" class:open={menuOpen}>
     <button class="h-select-btn" class:open={menuOpen} onclick={() => (menuOpen = !menuOpen)} aria-haspopup="listbox" aria-expanded={menuOpen}>
       {#if store.manifestError}
-        <span class="err">No se pudo leer la lista de Mojang</span>
+        <span class="err">{t("No se pudo leer la lista de Mojang", "Couldn’t read Mojang’s list")}</span>
       {:else if !store.manifest}
-        <span class="muted">Cargando versiones…</span>
+        <span class="muted">{t("Cargando versiones…", "Loading versions…")}</span>
       {:else}
-        <span>{version}{#if version === store.manifest.latest_release}<span class="muted small"> · última</span>{/if}</span>
+        <span>{version}{#if version === store.manifest.latest_release}<span class="muted small"> · {t("última", "latest")}</span>{/if}</span>
       {/if}
       <span class="h-select-chev"><Icon name="chev" size={14} /></span>
     </button>
@@ -120,11 +121,11 @@
       <div class="h-select-menu vmenu" role="listbox">
         <div class="vtop">
           <div class="h-segment">
-            <button class="h-segment-btn" class:active={kind === "release"} onclick={() => (kind = "release")}>Versiones</button>
+            <button class="h-segment-btn" class:active={kind === "release"} onclick={() => (kind = "release")}>{t("Versiones", "Releases")}</button>
             <button class="h-segment-btn" class:active={kind === "snapshot"} onclick={() => (kind = "snapshot")}>Snapshots</button>
-            <button class="h-segment-btn" class:active={kind === "old"} onclick={() => (kind = "old")}>Beta y alfa</button>
+            <button class="h-segment-btn" class:active={kind === "old"} onclick={() => (kind = "old")}>{t("Beta y alfa", "Beta and alpha")}</button>
           </div>
-          <label class="h-search"><Icon name="search" size={13} /><input placeholder="Buscar versión" bind:value={filter} /></label>
+          <label class="h-search"><Icon name="search" size={13} /><input placeholder={t("Buscar versión", "Search version")} bind:value={filter} /></label>
         </div>
         <div class="vlist">
           {#each versions as v (v.id)}
@@ -135,7 +136,7 @@
               {#if v.id === version}<Icon name="check" size={14} />{/if}
             </button>
           {:else}
-            <p class="sub pad">{supported ? `${LOADER_NAMES[loader]} no tiene versiones que coincidan.` : "Sin versiones que coincidan."}</p>
+            <p class="sub pad">{supported ? t(`${LOADER_NAMES[loader]} no tiene versiones que coincidan.`, `${LOADER_NAMES[loader]} has no matching versions.`) : t("Sin versiones que coincidan.", "No matching versions.")}</p>
           {/each}
         </div>
       </div>
@@ -144,33 +145,33 @@
 </div>
 
 <div class="field">
-  <span class="lbl">Cargador</span>
+  <span class="lbl">{t("Cargador", "Loader")}</span>
   <div class="h-segment">
     <button class="h-segment-btn" class:active={loader === "vanilla"} onclick={() => (loader = "vanilla")}>Vanilla</button>
     <button class="h-segment-btn" class:active={loader === "fabric"} onclick={() => (loader = "fabric")}>Fabric</button>
-    <button class="h-segment-btn" disabled title="Próximamente">Quilt</button>
-    <button class="h-segment-btn" disabled title="Próximamente">Forge</button>
+    <button class="h-segment-btn" disabled title={t("Próximamente", "Coming soon")}>Quilt</button>
+    <button class="h-segment-btn" disabled title={t("Próximamente", "Coming soon")}>Forge</button>
     <button class="h-segment-btn" class:active={loader === "neoforge"} onclick={() => (loader = "neoforge")}>NeoForge</button>
   </div>
 </div>
 
 {#if loader === "fabric"}
-  <p class="sub hint">Se usa la última versión estable de Fabric para {version || "esa versión"}. Los mods se agregan después desde Explorar.</p>
+  <p class="sub hint">{t(`Se usa la última versión estable de Fabric para ${version || "esa versión"}. Los mods se agregan después desde Explorar.`, `The latest stable Fabric for ${version || "that version"} is used. Mods are added later from Explore.`)}</p>
 {:else if loader === "neoforge"}
   {#if supportedError}
-    <p class="err">No se pudo leer la lista de versiones de NeoForge.</p>
+    <p class="err">{t("No se pudo leer la lista de versiones de NeoForge.", "Couldn’t read NeoForge’s version list.")}</p>
   {:else if loadingSupported}
-    <p class="sub hint">Buscando qué versiones tienen NeoForge…</p>
+    <p class="sub hint">{t("Buscando qué versiones tienen NeoForge…", "Checking which versions have NeoForge…")}</p>
   {:else}
-    <p class="sub hint">Se usa la última versión estable de NeoForge para {version || "esa versión"} (desde 1.20.2). La primera vez que se juega, Quark parchea Minecraft: tarda un poco más. Los mods se agregan después desde Explorar.</p>
+    <p class="sub hint">{t(`Se usa la última versión estable de NeoForge para ${version || "esa versión"} (desde 1.20.2). La primera vez que se juega, Quark parchea Minecraft: tarda un poco más. Los mods se agregan después desde Explorar.`, `The latest stable NeoForge for ${version || "that version"} is used (1.20.2 and up). The first time you play, Quark patches Minecraft: it takes a bit longer. Mods are added later from Explore.`)}</p>
   {/if}
 {/if}
 
 {#if error}<p class="err">{error}</p>{/if}
 
 <div class="m-actions">
-  <button class="btn-txt" onclick={close}>Cancelar</button>
-  <button class="h-primary wide" disabled={!version || !name.trim() || saving || loadingSupported || !!supportedError || !versionOk} onclick={create}>{saving ? "Creando…" : "Crear perfil"}</button>
+  <button class="btn-txt" onclick={close}>{t("Cancelar", "Cancel")}</button>
+  <button class="h-primary wide" disabled={!version || !name.trim() || saving || loadingSupported || !!supportedError || !versionOk} onclick={create}>{saving ? t("Creando…", "Creating…") : t("Crear perfil", "Create profile")}</button>
 </div>
 
 <style>

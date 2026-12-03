@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   // Tu personaje: se abre con la cabeza del riel. Sin cuenta, es el lugar para iniciar sesión.
   // Con cuenta: preview 3D animada, aspectos guardados (skin + capa) y "Usar" para ponerlos en Minecraft.
   import AspectEditor from "./AspectEditor.svelte";
@@ -24,10 +25,10 @@
     !acc
       ? ""
       : acc.status === "ready"
-        ? "Minecraft: Java Edition · lista para jugar"
+        ? t("Minecraft: Java Edition · lista para jugar", "Minecraft: Java Edition · ready to play")
         : acc.status === "pending_mojang"
-          ? "Microsoft y Xbox conectados · esperando la aprobación de Mojang"
-          : "Esta cuenta no tiene Minecraft: Java Edition",
+          ? t("Microsoft y Xbox conectados · esperando la aprobación de Mojang", "Microsoft and Xbox connected · waiting for Mojang’s approval")
+          : t("Esta cuenta no tiene Minecraft: Java Edition", "This account doesn’t own Minecraft: Java Edition"),
   );
 
   // Al cambiar de cuenta, traer sus aspectos (y lo que tiene puesto).
@@ -57,11 +58,11 @@
   const ANIMS: [Anim, string][] = [["idle", "Quieto"], ["walk", "Caminar"], ["run", "Correr"], ["spin", "Girar"]];
   const useBlocked = $derived(
     !acc || !view || !sel
-      ? "Elegí un aspecto."
+      ? t("Elegí un aspecto.", "Pick an aspect.")
       : acc.status !== "ready"
-        ? "La cuenta todavía no puede jugar."
+        ? t("La cuenta todavía no puede jugar.", "The account can’t play yet.")
         : !view.online
-          ? "Sin conexión con Minecraft: los aspectos se pueden ver y editar, pero no usar."
+          ? t("Sin conexión con Minecraft: los aspectos se pueden ver y editar, pero no usar.", "No connection to Minecraft: aspects can be viewed and edited, but not used.")
           : sel.id === view.inUse
             ? null
             : null,
@@ -124,29 +125,29 @@
 <section class="view">
   {#if !acc}
     <div class="login">
-      <span class="h-tag">TU CUENTA</span>
-      <h1>Iniciá sesión para jugar</h1>
-      <p class="sub">Con tu cuenta de Microsoft que tenga Minecraft: Java Edition. Se abre la página oficial de Microsoft en el navegador: tu contraseña nunca pasa por Quark.</p>
-      <button class="h-primary wide" onclick={() => store.startLogin()}>Iniciar sesión</button>
+      <span class="h-tag">{t("TU CUENTA", "YOUR ACCOUNT")}</span>
+      <h1>{t("Iniciá sesión para jugar", "Sign in to play")}</h1>
+      <p class="sub">{t("Con tu cuenta de Microsoft que tenga Minecraft: Java Edition. Se abre la página oficial de Microsoft en el navegador: tu contraseña nunca pasa por Quark.", "With your Microsoft account that owns Minecraft: Java Edition. Microsoft’s official page opens in the browser: your password never goes through Quark.")}</p>
+      <button class="h-primary wide" onclick={() => store.startLogin()}>{t("Iniciar sesión", "Sign in")}</button>
     </div>
   {:else}
     <header class="head">
       <Face url={acc.skinUrl} name={acc.mcName ?? acc.gamertag} size={44} />
       <div>
-        <span class="h-tag">TU PERSONAJE</span>
+        <span class="h-tag">{t("TU PERSONAJE", "YOUR CHARACTER")}</span>
         <h1>{acc.mcName ?? acc.gamertag}</h1>
         <div class="sub">{statusText}{acc.mcName && acc.mcName !== acc.gamertag ? ` · Xbox: ${acc.gamertag}` : ""}</div>
       </div>
       <div class="spacer"></div>
       {#if acc.status !== "ready"}
-        <button class="btn-txt" disabled={checking} onclick={recheck}>{checking ? "Consultando…" : "Volver a consultar"}</button>
+        <button class="btn-txt" disabled={checking} onclick={recheck}>{checking ? t("Consultando…", "Checking…") : t("Volver a consultar", "Check again")}</button>
       {/if}
     </header>
 
     {#if loadError}
       <p class="sub err">{loadError}</p>
     {:else if !view}
-      <p class="sub">Consultando tu skin…</p>
+      <p class="sub">{t("Consultando tu skin…", "Checking your skin…")}</p>
     {:else}
       <div class="body">
         <div class="stage-col">
@@ -154,9 +155,9 @@
             {#if sel}
               <SkinPreview skin={skinUrl(acc.id, sel.skin)} cape={sel.capeId ? capeUrl(acc.id, sel.capeId) : null} variant={sel.variant} animation={anim} width={280} height={390} />
             {:else}
-              <p class="sub">Todavía no hay aspectos.</p>
+              <p class="sub">{t("Todavía no hay aspectos.", "No aspects yet.")}</p>
             {/if}
-            {#if inUse}<span class="h-chip use">En uso</span>{/if}
+            {#if inUse}<span class="h-chip use">{t("En uso", "In use")}</span>{/if}
           </div>
           <div class="h-segment anims">
             {#each ANIMS as [k, label] (k)}
@@ -165,43 +166,43 @@
           </div>
           <div class="apply">
             <button class="h-primary wide" disabled={!!useBlocked || inUse || applying} onclick={apply}>
-              {applying ? "Poniéndolo…" : inUse ? "Puesto en Minecraft" : "Usar este aspecto"}
+              {applying ? t("Poniéndolo…", "Applying…") : inUse ? t("Puesto en Minecraft", "Worn in Minecraft") : t("Usar este aspecto", "Use this aspect")}
             </button>
-            {#if useBlocked}<p class="sub small">{useBlocked}</p>{:else if !inUse}<p class="sub small">Se cambia en Minecraft: lo vas a ver en el juego y en cualquier server.</p>{/if}
+            {#if useBlocked}<p class="sub small">{useBlocked}</p>{:else if !inUse}<p class="sub small">{t("Se cambia en Minecraft: lo vas a ver en el juego y en cualquier server.", "It changes in Minecraft: you’ll see it in game and on any server.")}</p>{/if}
           </div>
         </div>
 
         <div class="list-col">
           <div class="lhead">
-            <span class="h-tag">ASPECTOS</span>
+            <span class="h-tag">{t("ASPECTOS", "ASPECTS")}</span>
             <span class="h-readout dim">{view.aspects.length}</span>
-            {#if !view.online}<span class="h-chip pending" title={view.error ?? ""}>Sin conexión</span>{/if}
+            {#if !view.online}<span class="h-chip pending" title={view.error ?? ""}>{t("Sin conexión", "Offline")}</span>{/if}
           </div>
           <div class="grid">
             {#each view.aspects as a (a.id)}
               <div class="card" class:on={selected === a.id}>
-                <button class="pick" onclick={() => (selected = a.id)} aria-label="Ver {a.name}">
+                <button class="pick" onclick={() => (selected = a.id)} aria-label={t(`Ver ${a.name}`, `View ${a.name}`)}>
                   <span class="fig"><SkinFront skin={skinUrl(acc.id, a.skin)} variant={a.variant} scale={3} /></span>
                   <span class="nm">{a.name}</span>
                   <span class="meta">
-                    {#if a.id === view.inUse}<span class="dot"></span>En uso{:else}{a.variant === "slim" ? "Finitos" : "Clásicos"}{/if}
-                    {#if a.capeId}· {view.capes.find((c) => c.id === a.capeId)?.alias ?? "Capa"}{/if}
+                    {#if a.id === view.inUse}<span class="dot"></span>{t("En uso", "In use")}{:else}{a.variant === "slim" ? t("Finitos", "Slim") : t("Clásicos", "Classic")}{/if}
+                    {#if a.capeId}· {view.capes.find((c) => c.id === a.capeId)?.alias ?? t("Capa", "Cape")}{/if}
                   </span>
                 </button>
-                <button class="more" aria-label="Más opciones de {a.name}" onclick={() => (menuFor = menuFor === a.id ? null : a.id)}><Icon name="sliders" size={13} /></button>
+                <button class="more" aria-label={t(`Más opciones de ${a.name}`, `More options for ${a.name}`)} onclick={() => (menuFor = menuFor === a.id ? null : a.id)}><Icon name="sliders" size={13} /></button>
                 {#if menuFor === a.id}
                   <div class="h-menu amenu" role="menu">
-                    <button class="h-menu-item" role="menuitem" onclick={() => { menuFor = null; editor = { aspect: a }; }}><Icon name="image" size={14} />Editar</button>
-                    <button class="h-menu-item" role="menuitem" onclick={() => duplicate(a)}><Icon name="plus" size={14} />Duplicar</button>
-                    <button class="h-menu-item del" role="menuitem" disabled={a.id === view.inUse} title={a.id === view.inUse ? "Está puesto en Minecraft" : ""} onclick={() => { menuFor = null; confirmDel = a; }}><Icon name="trash" size={14} />Borrar</button>
+                    <button class="h-menu-item" role="menuitem" onclick={() => { menuFor = null; editor = { aspect: a }; }}><Icon name="image" size={14} />{t("Editar", "Edit")}</button>
+                    <button class="h-menu-item" role="menuitem" onclick={() => duplicate(a)}><Icon name="plus" size={14} />{t("Duplicar", "Duplicate")}</button>
+                    <button class="h-menu-item del" role="menuitem" disabled={a.id === view.inUse} title={a.id === view.inUse ? t("Está puesto en Minecraft", "It’s worn in Minecraft") : ""} onclick={() => { menuFor = null; confirmDel = a; }}><Icon name="trash" size={14} />{t("Borrar", "Delete")}</button>
                   </div>
                 {/if}
               </div>
             {/each}
             <button class="card new" onclick={() => (editor = { aspect: null })}>
               <span class="plus"><Icon name="plus" size={20} /></span>
-              <span class="nm">Nuevo aspecto</span>
-              <span class="meta">Desde un PNG</span>
+              <span class="nm">{t("Nuevo aspecto", "New aspect")}</span>
+              <span class="meta">{t("Desde un PNG", "From a PNG")}</span>
             </button>
           </div>
         </div>
@@ -222,13 +223,13 @@
 {#if confirmDel}
   <div class="h-modal-back" role="presentation" onclick={(e) => e.target === e.currentTarget && (confirmDel = null)}>
     <div class="h-modal confirm" role="dialog" aria-modal="true" aria-labelledby="cdasp">
-      <span class="h-tag">CONFIRMAR</span>
-      <h2 id="cdasp">¿Borrar «{confirmDel.name}»?</h2>
-      <p class="sub">Se borra de Quark. Si lo tenías puesto en Minecraft antes, eso no cambia.</p>
+      <span class="h-tag">{t("CONFIRMAR", "CONFIRM")}</span>
+      <h2 id="cdasp">{t(`¿Borrar «${confirmDel.name}»?`, `Delete “${confirmDel.name}”?`)}</h2>
+      <p class="sub">{t("Se borra de Quark. Si lo tenías puesto en Minecraft antes, eso no cambia.", "It’s deleted from Quark. If you wore it in Minecraft before, that doesn’t change.")}</p>
       <div class="m-actions">
         <!-- svelte-ignore a11y_autofocus -->
-        <button class="btn-txt" autofocus onclick={() => (confirmDel = null)}>Cancelar</button>
-        <button class="btn-txt danger-fill" onclick={() => confirmDel && remove(confirmDel)}>Borrar</button>
+        <button class="btn-txt" autofocus onclick={() => (confirmDel = null)}>{t("Cancelar", "Cancel")}</button>
+        <button class="btn-txt danger-fill" onclick={() => confirmDel && remove(confirmDel)}>{t("Borrar", "Delete")}</button>
       </div>
     </div>
   </div>
