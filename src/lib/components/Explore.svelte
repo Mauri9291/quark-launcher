@@ -1,11 +1,11 @@
 <script lang="ts">
   import { t } from "$lib/i18n.svelte";
-  // Explorar Modrinth sin atarse a un perfil: filtros al costado (versión, cargador, categorías)
+  // Explorar Modrinth (o CurseForge) sin atarse a un perfil: filtros al costado (versión, cargador, categorías)
   // y, al instalar, el cartel "¿Dónde lo instalo?" (perfiles compatibles o uno nuevo). Si se
   // abrió desde un perfil, los filtros arrancan con su versión y cargador y ese perfil va primero.
   import Icon from "./Icon.svelte";
   import InstallTarget from "./InstallTarget.svelte";
-  import { api, type ContentKind, type Hit } from "$lib/api";
+  import { api, type CfCategory, type ContentKind, type Hit, type Source } from "$lib/api";
   import { compact, LOADER_NAMES, store, tintFor } from "$lib/store.svelte";
 
   let { initialProfile, initialKind }: { initialProfile?: string; initialKind?: ContentKind } = $props();
@@ -70,6 +70,9 @@
   let kind = $state<ContentKind>(initialKind ?? "mod");
   // svelte-ignore state_referenced_locally
   const context = store.profiles.find((p) => p.id === initialProfile) ?? null;
+  let source = $state<Source>("modrinth");
+  /** Categorías de CurseForge por tipo (en inglés, vienen de su API). */
+  let cfCats = $state<Partial<Record<ContentKind, CfCategory[]>>>({});
   let query = $state("");
   let version = $state<string | null>(context?.mcVersion ?? null);
   let loader = $state<string | null>(context && context.loader !== "vanilla" ? context.loader : null);
@@ -104,13 +107,13 @@
   // anteriores mientras tanto.
   let seq = 0;
   $effect(() => {
-    const k = kind, q = query, f = { categories: [...cats], version, loader };
+    const k = kind, q = query, src = source, f = { categories: [...cats], version, loader };
     const mine = ++seq;
     loading = true;
     loadInstalled();
     const timer = setTimeout(async () => {
       try {
-        const page = await api.modrinthBrowse(q, k, 0, f);
+        const page = await api.modrinthBrowse(q, k, 0, f, src);
         if (mine !== seq) return;
         hits = page.hits;
         total = page.total;
@@ -128,7 +131,7 @@
     const mine = seq;
     loading = true;
     try {
-      const page = await api.modrinthBrowse(query, kind, hits.length, { categories: cats, version, loader });
+      const page = await api.modrinthBrowse(query, kind, hits.length, { categories: cats, version, loader }, source);
       if (mine !== seq) return;
       const seen = new Set(hits.map((h) => h.projectId));
       hits = [...hits, ...page.hits.filter((h) => !seen.has(h.projectId))];
@@ -144,6 +147,22 @@
     kind = k;
     cats = []; // las categorías son distintas en cada tipo
   }
+  function setSource(s: Source) {
+    if (s === source) return;
+    source = s;
+    cats = []; // cada fuente tiene sus categorías
+  }
+  // Categorías de CurseForge del tipo abierto: las de primer nivel con sus hijas debajo.
+  $effect(() => {
+    const k = kind;
+    if (source !== "curseforge" || cfCats[k]) return;
+    api.curseforgeCategories(k).then((c) => (cfCats[k] = c), () => (cfCats[k] = []));
+  });
+  const cfTree = $derived.by(() => {
+    const all = cfCats[kind] ?? [];
+    const tops = all.filter((c) => !c.parent || !all.some((x) => x.id === c.parent));
+    return tops.flatMap((top) => [{ c: top, child: false }, ...all.filter((c) => c.parent === top.id).map((c) => ({ c, child: true }))]);
+  });
   function toggleCat(c: string) {
     cats = cats.includes(c) ? cats.filter((x) => x !== c) : [...cats, c];
   }
@@ -162,14 +181,20 @@
 
 <section class="view">
   <div class="ex-top">
-    <label class="h-search"><Icon name="search" size={14} /><input placeholder={t("Buscar en Modrinth", "Search Modrinth")} bind:value={query} /></label>
+    <label class="h-search"><Icon name="search" size={14} /><input placeholder={source === "curseforge" ? t("Buscar en CurseForge", "Search CurseForge") : t("Buscar en Modrinth", "Search Modrinth")} bind:value={query} /></label>
     <div class="ex-row">
       {#each KINDS as k (k.key)}
         <button class="h-tab" class:active={kind === k.key} onclick={() => setKind(k.key)}>{k.label}</button>
       {/each}
       <div class="spacer"></div>
+      {#if store.curseforge}
+        <div class="h-segment srcs">
+          <button class="h-segment-btn" class:active={source === "modrinth"} onclick={() => setSource("modrinth")}>Modrinth</button>
+          <button class="h-segment-btn" class:active={source === "curseforge"} onclick={() => setSource("curseforge")}>CurseForge</button>
+        </div>
+      {/if}
       {#if context}<span class="ctx">{t("Para", "For")} <b>{context.name}</b> · {t("lo elegís al instalar", "you pick when installing")}</span>{/if}
-      <span class="h-readout dim">MODRINTH{#if total} · {compact(total)} {t("RESULTADOS", "RESULTS")}{/if}{#if loading} · {t("BUSCANDO…", "SEARCHING…")}{/if}</span>
+      <span class="h-readout dim">{source === "curseforge" ? "CURSEFORGE" : "MODRINTH"}{#if total}{` · ${compact(total)} ${t("RESULTADOS", "RESULTS")}`}{/if}{#if loading}{` · ${t("BUSCANDO…", "SEARCHING…")}`}{/if}</span>
     </div>
   </div>
 
@@ -212,6 +237,18 @@
         </div>
       {/if}
 
+      {#if source === "curseforge"}
+        <div class="fgroup">
+          <span class="lbl">{t("Categorías", "Categories")}</span>
+          {#each cfTree as { c, child } (c.id)}
+            <button class="fopt" class:on={cats.includes(c.id)} class:child onclick={() => toggleCat(c.id)}>
+              <span class="box">{#if cats.includes(c.id)}<Icon name="check" size={10} />{/if}</span>{c.name}
+            </button>
+          {:else}
+            <span class="sub small">{t("Cargando…", "Loading…")}</span>
+          {/each}
+        </div>
+      {:else}
       {#each CATS[kind] as g (g.head())}
         <div class="fgroup">
           <span class="lbl">{g.head()}</span>
@@ -222,6 +259,7 @@
           {/each}
         </div>
       {/each}
+      {/if}
 
       {#if filtered}
         <button class="btn-txt clear" onclick={clearFilters}><Icon name="close" size={12} />{t("Limpiar filtros", "Clear filters")}</button>
@@ -285,6 +323,10 @@
   .fopt { display: flex; align-items: center; gap: 9px; padding: 4px 8px 4px 4px; border-radius: 7px; font-size: 12.5px; color: var(--muted); text-align: left; }
   .fopt:hover { color: var(--text); background: rgba(255,255,255,.04); }
   .fopt.on { color: var(--text); }
+  .fopt.child { padding-left: 20px; font-size: 12px; }
+  .srcs { flex: none; grid-auto-columns: auto; }
+  .srcs .h-segment-btn { padding: 5px 12px; font-size: 11.5px; }
+  .small { font-size: 11.5px; padding: 4px; }
   .box { width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line); display: grid; place-items: center; flex: none; }
   .fopt.on .box { background: var(--accent); border-color: var(--accent); color: #fff; }
   .radio { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--line); flex: none; }

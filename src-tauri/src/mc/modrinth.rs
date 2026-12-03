@@ -10,6 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::curseforge;
 use super::download::{self, Job};
 use super::fabricmeta::{self, ModMeta};
 use super::paths::Paths;
@@ -45,7 +46,7 @@ pub fn browsable(kind: &str) -> bool {
 
 /// Carpeta donde va un contenido: `mods/`, `resourcepacks/`, `shaderpacks/` o, en un data pack,
 /// `saves/<mundo>/datapacks/` (Minecraft no tiene data packs para todos los mundos).
-fn dir_for(paths: &Paths, profile: &str, kind: &str, world: Option<&str>) -> Result<PathBuf> {
+pub(crate) fn dir_for(paths: &Paths, profile: &str, kind: &str, world: Option<&str>) -> Result<PathBuf> {
     let game = paths.game_dir(profile);
     if kind == "datapack" {
         let w = world.context("Los data packs van dentro de un mundo: elegí cuál")?;
@@ -91,6 +92,19 @@ fn loaders_for(kind: &str, profile: &Profile) -> Result<Vec<String>> {
 #[derive(Default)]
 pub struct Cache {
     map: HashMap<String, (Instant, Value)>,
+}
+
+impl Cache {
+    /// Lo guardado para `key` si tiene menos de 5 minutos.
+    pub(crate) fn fresh(&self, key: &str) -> Option<Value> {
+        self.map.get(key).filter(|(at, _)| at.elapsed() < CACHE_TTL).map(|(_, v)| v.clone())
+    }
+    pub(crate) fn put(&mut self, key: String, v: Value) {
+        if self.map.len() > 300 {
+            self.map.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);
+        }
+        self.map.insert(key, (Instant::now(), v));
+    }
 }
 
 pub(crate) async fn get_json(client: &reqwest::Client, url: &str) -> Result<Value> {
@@ -310,12 +324,12 @@ pub fn add_items(paths: &Paths, profile: &str, new: Vec<Item>) -> Result<()> {
     save(paths, profile, &items)
 }
 
-fn save(paths: &Paths, profile: &str, items: &[Item]) -> Result<()> {
+pub(crate) fn save(paths: &Paths, profile: &str, items: &[Item]) -> Result<()> {
     std::fs::write(content_file(paths, profile), serde_json::to_vec_pretty(items)?)?;
     Ok(())
 }
 
-fn item_path(paths: &Paths, profile: &str, it: &Item) -> Option<PathBuf> {
+pub(crate) fn item_path(paths: &Paths, profile: &str, it: &Item) -> Option<PathBuf> {
     let dir = dir_for(paths, profile, &it.kind, it.world.as_deref()).ok()?;
     let name = if it.enabled { it.file.clone() } else { format!("{}.disabled", it.file) };
     Some(dir.join(name))
@@ -592,7 +606,7 @@ async fn install_queue(
 /// Le falta algo que se completa desde Modrinth. Lo que trae un modpack entra sin número de
 /// versión, título real ni ícono (el índice del pack solo da el nombre del archivo).
 fn needs_enrich(it: &Item) -> bool {
-    it.version_number.is_empty() || it.author.is_none() || it.published.is_none()
+    !curseforge::is_cf(&it.project_id) && it.version_number.is_empty() || it.author.is_none() || it.published.is_none()
 }
 
 /// Pide `/{endpoint}?ids=[...]` en tandas (la API acepta listas, no hace falta un pedido por mod).
@@ -613,8 +627,8 @@ async fn bulk(client: &reqwest::Client, endpoint: &str, ids: &[String]) -> Resul
 /// Los que Modrinth no conoce quedan en disco (el juego los carga igual) pero no se listan.
 pub async fn adopt(client: &reqwest::Client, paths: &Paths, profile_id: &str) -> Result<usize> {
     let known: std::collections::HashSet<String> = list(paths, profile_id).into_iter().map(|i| i.file).collect();
-    // sha1 → (tipo, archivo, activo, mundo)
-    let mut by_hash: HashMap<String, (String, String, bool, Option<String>)> = HashMap::new();
+    // sha1 → (tipo, archivo, activo, mundo, ruta)
+    let mut by_hash: HashMap<String, (String, String, bool, Option<String>, PathBuf)> = HashMap::new();
     let game = paths.game_dir(profile_id);
     let mut dirs: Vec<(PathBuf, &str, Option<String>)> =
         [("mods", "mod"), ("resourcepacks", "resourcepack"), ("shaderpacks", "shader")].into_iter().map(|(f, k)| (game.join(f), k, None)).collect();
@@ -641,7 +655,7 @@ pub async fn adopt(client: &reqwest::Client, paths: &Paths, profile_id: &str) ->
                 continue;
             }
             let Ok(bytes) = std::fs::read(e.path()) else { continue };
-            by_hash.insert(download::sha1_hex(&bytes), (kind.to_string(), file, enabled, world.clone()));
+            by_hash.insert(download::sha1_hex(&bytes), (kind.to_string(), file, enabled, world.clone(), e.path()));
         }
     }
     if by_hash.is_empty() {
@@ -658,8 +672,19 @@ pub async fn adopt(client: &reqwest::Client, paths: &Paths, profile_id: &str) ->
         .json()
         .await?;
     let mut items = Vec::new();
+    // Lo que Modrinth no conoce se busca en CurseForge por su huella (si hay key).
+    let rest: Vec<curseforge::Candidate> = by_hash
+        .iter()
+        .filter(|(h, _)| !found.contains_key(*h))
+        .map(|(_, (kind, file, enabled, world, path))| curseforge::Candidate { path: path.clone(), kind: kind.clone(), file: file.clone(), enabled: *enabled, world: world.clone() })
+        .collect();
+    if !rest.is_empty() && curseforge::available() {
+        if let Ok(mut cf) = curseforge::adopt(&rest).await {
+            items.append(&mut cf);
+        }
+    }
     for (hash, v) in found {
-        let (Some((kind, file, enabled, world)), Some(project_id), Some(version_id)) = (by_hash.get(&hash), v["project_id"].as_str(), v["id"].as_str()) else { continue };
+        let (Some((kind, file, enabled, world, _)), Some(project_id), Some(version_id)) = (by_hash.get(&hash), v["project_id"].as_str(), v["id"].as_str()) else { continue };
         items.push(Item {
             project_id: project_id.into(),
             version_id: version_id.into(),
@@ -942,7 +967,8 @@ pub async fn check_updates(client: &reqwest::Client, paths: &Paths, profile_id: 
     for kind in ["mod", "resourcepack", "shader", "datapack"] {
         let Ok(loaders) = loaders_for(kind, &profile) else { continue };
         let mut by_hash: HashMap<String, &Item> = HashMap::new();
-        for it in items.iter().filter(|i| i.kind == kind) {
+        // Lo de CurseForge se revisa aparte (abajo), contra CurseForge.
+        for it in items.iter().filter(|i| i.kind == kind && !curseforge::is_cf(&i.project_id)) {
             if let Some(p) = item_path(paths, profile_id, it) {
                 if let Ok(bytes) = std::fs::read(&p) {
                     by_hash.insert(download::sha1_hex(&bytes), it);
@@ -1029,6 +1055,12 @@ pub async fn check_updates(client: &reqwest::Client, paths: &Paths, profile_id: 
                 Some(v) => out.push(mk(&v, Some(skipped), None)),
                 None => out.push(mk(latest, None, Some(skipped))),
             }
+        }
+    }
+    if items.iter().any(|i| curseforge::is_cf(&i.project_id)) {
+        match curseforge::check_updates(paths, &profile, &items).await {
+            Ok(mut u) => out.append(&mut u),
+            Err(_) => complete = false,
         }
     }
     Ok((out, complete))

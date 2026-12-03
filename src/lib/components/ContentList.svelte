@@ -2,7 +2,7 @@
   import { t } from "$lib/i18n.svelte";
   // Contenido de un perfil: activar, quitar, elegir versión y buscar/aplicar actualizaciones.
   import Icon from "./Icon.svelte";
-  import { api, IRIS_ID, irisState, modIconUrl, type ContentItem, type ContentKind, type ContentUpdate, type Profile, type VersionOpt } from "$lib/api";
+  import { api, IRIS_ID, irisState, isCf, modIconUrl, type MissingFile, type ContentItem, type ContentKind, type ContentUpdate, type Profile, type VersionOpt } from "$lib/api";
   import { loaderLabel, store } from "$lib/store.svelte";
 
   // `kind` = pestaña abierta (Mods · Resource packs · Shaders); ProfileView la usa para que
@@ -30,6 +30,22 @@
   const CHANNEL: Record<string, string> = { beta: "Beta", get alpha() { return t("Alfa", "Alpha"); } };
 
   let items = $state<ContentItem[]>([]);
+  /** Mods de un modpack de CurseForge que hay que bajar a mano. */
+  let missing = $state<MissingFile[]>([]);
+  let missAll = $state(false);
+  async function loadMissing() {
+    const id = p.id;
+    try {
+      const m = await api.packMissing(id);
+      if (id !== p.id) return;
+      // Alguno apareció (Quark lo tomó de Descargas o lo copiaron a mano): a Contenido.
+      const found = m.length < missing.length;
+      missing = m;
+      if (found) load();
+    } catch {
+      /* sin aviso */
+    }
+  }
   /** Carpeta del mundo → nombre en el juego (para los data packs). */
   let worldNames = $state<Record<string, string>>({});
   let updates = $state<Record<string, ContentUpdate> | null>(null);
@@ -94,6 +110,7 @@
 
   async function load(first = false) {
     items = await api.contentList(p.id);
+    if (first) loadMissing();
     if (items.some((i) => i.world)) {
       api.worldsList(p.id).then((v) => (worldNames = Object.fromEntries(v.worlds.map((w) => [w.folder, w.name])))).catch(() => {});
     }
@@ -267,7 +284,7 @@
   }
 </script>
 
-<svelte:window onclick={onWindowClick} onkeydown={onKey} />
+<svelte:window onclick={onWindowClick} onkeydown={onKey} onfocus={() => missing.length && loadMissing()} />
 
 <div class="bar">
   <div class="h-segment kinds" role="tablist">
@@ -281,11 +298,31 @@
   {#if items.length}
     <label class="h-search"><Icon name="search" size={13} /><input placeholder={t("Buscar en el perfil", "Search in profile")} bind:value={filter} /></label>
     {#if checkedAt && !checking}<span class="checked" title={t("Se vuelve a comprobar solo cada 6 horas", "Checked again by itself every 6 hours")}>{t("Revisado", "Checked")} {hace(checkedAt)}</span>{/if}
-    <button class="btn-txt" disabled={checking || applyingAll} onclick={() => check(true)} title={t("Consultar Modrinth ahora", "Check Modrinth now")}>
+    <button class="btn-txt" disabled={checking || applyingAll} onclick={() => check(true)} title={t("Consultar ahora", "Check now")}>
       <Icon name="refresh" size={13} stroke={2} />{checking ? t("Buscando…", "Checking…") : t("Buscar actualizaciones", "Check for updates")}
     </button>
   {/if}
 </div>
+
+{#if missing.length}
+  <div class="miss">
+    <div class="miss-head">
+      <Icon name="warn" size={14} />
+      <span><b>{missing.length === 1 ? t("Falta 1 mod", "1 mod missing") : t(`Faltan ${missing.length} mods`, `${missing.length} mods missing`)}</b> · {t("sus autores no dejan bajarlos desde launchers. Bajalos de CurseForge: Quark los toma solo de tu carpeta Descargas.", "their authors don’t allow launcher downloads. Get them from CurseForge: Quark picks them up from your Downloads folder.")}</span>
+      <span class="spacer"></span>
+      <button class="btn-txt" onclick={loadMissing}><Icon name="refresh" size={13} />{t("Ya los bajé", "I got them")}</button>
+    </div>
+    {#each missAll ? missing : missing.slice(0, 5) as m (m.file)}
+      <div class="miss-row">
+        <span class="mt">{m.title}</span><span class="mf">{m.file}</span>
+        <button class="btn-txt" onclick={() => api.openUrl(m.url)}><Icon name="external" size={12} />{t("Bajar", "Download")}</button>
+      </div>
+    {/each}
+    {#if missing.length > 5}
+      <button class="btn-txt more" onclick={() => (missAll = !missAll)}>{missAll ? t("Ver menos", "Show less") : t(`Ver todos (${missing.length - 5} más)`, `Show all (${missing.length - 5} more)`)}</button>
+    {/if}
+  </div>
+{/if}
 
 {#if locked}
   <p class="note">{t("Mientras el perfil se instala o el juego está abierto, el contenido no se puede cambiar.", "While the profile installs or the game is open, the content can’t be changed.")}</p>
@@ -341,7 +378,7 @@
           <div class="t">
             <span>{it.title}</span>
             {#if it.world}{@const wn = worldNames[it.world] ?? it.world}<span class="wchip" title={t(`Está en el mundo «${wn}»`, `It’s in the world “${wn}”`)}>{wn}</span>{/if}
-            <button class="web" title={t("Ver en Modrinth", "View on Modrinth")} aria-label={t(`Ver ${it.title} en Modrinth`, `View ${it.title} on Modrinth`)} onclick={() => api.openModrinth(it.projectId)}><Icon name="external" size={12} /></button>
+            <button class="web" title={isCf(it.projectId) ? t("Ver en CurseForge", "View on CurseForge") : t("Ver en Modrinth", "View on Modrinth")} aria-label={t(`Ver ${it.title} en la web`, `View ${it.title} on the web`)} onclick={() => api.openModrinth(it.projectId)}><Icon name="external" size={12} /></button>
           </div>
           {#if up?.blocked}
             <div class="mod-blk" title={t(`La más nueva (${up.blocked}). Quark no la ofrece para no romper el perfil.`, `The newest (${up.blocked}). Quark doesn’t offer it so the profile doesn’t break.`)}>
@@ -370,7 +407,7 @@
                 {#if !versions[vkey(it.projectId)]}
                   <p class="sub pad">{t("Cargando versiones…", "Loading versions…")}</p>
                 {:else if versions[vkey(it.projectId)] === "error"}
-                  <p class="sub pad">{t("No se pudo consultar Modrinth.", "Couldn’t reach Modrinth.")}</p>
+                  <p class="sub pad">{isCf(it.projectId) ? t("No se pudo consultar CurseForge.", "Couldn’t reach CurseForge.") : t("No se pudo consultar Modrinth.", "Couldn’t reach Modrinth.")}</p>
                 {:else}
                   {@const vs = versions[vkey(it.projectId)] as VersionOpt[]}
                   {#each vs as v (v.id)}
@@ -383,7 +420,7 @@
                       {#if v.id === it.versionId}<Icon name="check" size={13} />{:else}<span></span>{/if}
                     </button>
                   {:else}
-                    <p class="sub pad">{showAll ? t(`Modrinth no tiene versiones para ${loaderLabel(p)}.`, `Modrinth has no versions for ${loaderLabel(p)}.`) : t(`No hay otras versiones para ${p.mcVersion}.`, `No other versions for ${p.mcVersion}.`)}</p>
+                    <p class="sub pad">{showAll ? t(`No hay versiones para ${loaderLabel(p)}.`, `No versions for ${loaderLabel(p)}.`) : t(`No hay otras versiones para ${p.mcVersion}.`, `No other versions for ${p.mcVersion}.`)}</p>
                   {/each}
                 {/if}
               </div>
@@ -417,6 +454,13 @@
   .upd-row.quiet { background: rgba(255,255,255,.03); border-color: var(--line); color: var(--muted); }
   .iris { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; margin-bottom: 12px; border-radius: 12px; background: color-mix(in srgb, var(--signal-warn) 7%, transparent); border: 1px solid color-mix(in srgb, var(--signal-warn) 30%, transparent); font-size: 12px; color: var(--signal-warn); }
   .iris span:not(.spacer) { color: var(--text); }
+  .miss { display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 8px 12px; margin-bottom: 12px; border-radius: 12px; background: color-mix(in srgb, var(--signal-warn) 7%, transparent); border: 1px solid color-mix(in srgb, var(--signal-warn) 30%, transparent); font-size: 12px; }
+  .miss-head { display: flex; align-items: center; gap: 10px; color: var(--signal-warn); }
+  .miss-head span:not(.spacer) { color: var(--text); }
+  .miss-row { display: flex; align-items: center; gap: 10px; padding: 3px 0 3px 24px; }
+  .mt { font-weight: 600; }
+  .miss .more { align-self: flex-start; margin-left: 24px; font-size: 11.5px; }
+  .mf { color: var(--muted); font-size: 11px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .note { font-size: 12px; color: var(--accent-text); margin: -4px 0 10px; }
 
   .head, .mod { display: grid; grid-template-columns: 34px minmax(130px, 1fr) minmax(70px, 120px) 180px 86px 36px 30px; align-items: center; gap: 12px; }

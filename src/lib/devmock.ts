@@ -319,9 +319,26 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return [...running].map(([rid, s]) => ({ id: rid, state: "running", startedMs: s })) as T;
     case "open_game_dir":
       return undefined as T;
+    case "curseforge_available":
+      return true as T;
+    case "curseforge_categories":
+      await wait(200);
+      return [
+        { id: "1", name: "Technology", parent: null }, { id: "2", name: "Energy", parent: "1" }, { id: "3", name: "Automation", parent: "1" },
+        { id: "4", name: "Magic", parent: null }, { id: "5", name: "Adventure and RPG", parent: null }, { id: "6", name: "Utility & QoL", parent: null },
+      ] as T;
+    case "pack_missing":
+      return (args.profileId === "survival" ? [
+        { title: "Entity Culling", file: "entityculling-forge-1.6.2.jar", folder: "mods", url: "https://www.curseforge.com/minecraft/mc-mods/entityculling/files/1" },
+        { title: "Structory", file: "Structory_1.20.1_v1.3.5.jar", folder: "mods", url: "https://www.curseforge.com/minecraft/mc-mods/structory/files/2" },
+      ] : []) as T;
     case "modrinth_browse": {
       const q = String(args.query ?? "").toLowerCase();
       const f = (args.filters ?? {}) as { categories?: string[] };
+      if (args.source === "curseforge") {
+        const cf = SAMPLE.map((h) => ({ ...h, projectId: `cf:${h.projectId}`, categories: ["Utility & QoL"] }));
+        return { hits: cf, total: cf.length, offset: 0 } as T;
+      }
       let hits = SAMPLE.filter((h) => (!q || h.title.toLowerCase().includes(q)) && (f.categories ?? []).every((c) => h.categories.includes(c)));
       // Data packs: el primero es "puro" (solo va dentro de un mundo); el resto también sale como mod.
       if (args.kind === "datapack") hits = [{ ...hits[0], projectId: "dp-pure", title: "Más aldeas", slug: "mas-aldeas" }, ...hits.slice(1)];
@@ -446,15 +463,19 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       const f = (args.filters ?? {}) as { loader?: string | null; version?: string | null };
       const hits = PACKS.map(packHit).filter((h) => (!q || h.title.toLowerCase().includes(q)) && (!f.loader || (h.loaders as string[]).includes(f.loader)) && (!f.version || (h.mcVersions as string[]).includes(f.version)));
       if (q === "error") throw "No hay conexión con Modrinth";
+      // CurseForge: los mismos, con id cf: (la ficha usa los datos del de Modrinth).
+      if (args.source === "curseforge") return { hits: hits.map((h) => ({ ...h, projectId: `cf:${h.projectId}`, title: `${h.title} (CF)` })), total: hits.length, offset: 0 } as T;
       return { hits, total: hits.length, offset: 0 } as T;
     }
     case "modpack_detail": {
+      const cfId = String(args.projectId).startsWith("cf:");
+      if (cfId) args = { ...args, projectId: String(args.projectId).slice(3) };
       // Para probar errores: localStorage["quark-mock-offline"] = "1"
       try { if (localStorage.getItem("quark-mock-offline")) throw "No hay conexión con Modrinth"; } catch (e) { if (typeof e === "string") throw e; }
       const pk = PACKS.find((x) => x[0] === args.projectId)!;
       const h = packHit(pk);
       return {
-        projectId: h.projectId, slug: h.slug, title: h.title, author: h.author, updated: new Date(Date.now() - 3 * 86400000).toISOString(),
+        projectId: cfId ? `cf:${h.projectId}` : h.projectId, slug: h.slug, title: h.title, author: h.author, updated: new Date(Date.now() - 3 * 86400000).toISOString(),
         downloads: h.downloads, iconUrl: h.iconUrl, categories: ["optimization", "lightweight"],
         bodyHtml: `<p><img src="${svgImg(pk[6], 900, 260, pk[1])}" alt=""></p><h2>Mejor rendimiento sin cambiar el juego</h2><p>Texto de ejemplo con <strong>negrita</strong>, una lista y un <a href="https://modrinth.com">link a Modrinth</a>.</p><ul><li>Sodium y Lithium</li><li>Iris para shaders</li><li>Menús más prolijos</li></ul><h3>Preguntas</h3><p>Funciona en servidores Vanilla.</p>`,
         gallery: [0, 1, 2, 3, 4].map((i) => ({ url: svgImg(pk[6] + i * 40, 640, 360, `Captura ${i + 1}`), rawUrl: svgImg(pk[6] + i * 40, 1600, 900, `Captura ${i + 1}`), title: i === 0 ? "Atardecer" : null })),
@@ -478,6 +499,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return {
         name: pk[1], minecraft: vid.endsWith("v1") ? pk[5][pk[5].length - 1] : pk[5][0], loader, loaderVersion: loader === "fabric" ? "0.17.3" : "47.3.0",
         supported: true, mods: Array.from({ length: n }, (_, i) => `mod-de-ejemplo-${i + 1}.jar`), files: n + 3, downloadBytes: n * 1.6e6, ramMb: n > 150 ? 8192 : n > 50 ? 6144 : 4096,
+        blocked: String(args.projectId ?? "").startsWith("cf:") ? ["Entity Culling", "Structory"] : [],
       } as T;
     }
     case "modpack_install": {

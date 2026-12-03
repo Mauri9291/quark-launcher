@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "$lib/i18n.svelte";
-  // Ficha de un modpack: descripción y galería de Modrinth, versión del pack, mods que trae y
+  // Ficha de un modpack: descripción y galería de Modrinth o CurseForge, versión del pack, mods que trae y
   // qué se va a instalar. También sirve para un .mrpack local (sin descripción ni galería).
   import Icon from "./Icon.svelte";
   import ShotViewer from "./ShotViewer.svelte";
@@ -119,7 +119,7 @@
     if (!href) return;
     let url: URL;
     try {
-      url = new URL(href, `https://modrinth.com/modpack/${detail?.slug ?? ""}`);
+      url = new URL(href, detail?.projectId.startsWith("cf:") ? `https://www.curseforge.com/minecraft/modpacks/${detail.slug}` : `https://modrinth.com/modpack/${detail?.slug ?? ""}`);
     } catch {
       return;
     }
@@ -275,6 +275,12 @@
       <div class="fact"><span>Mods</span><b>{summary.mods.length}</b></div>
       <div class="fact"><span>{t("Descarga", "Download")}</span><b>~ {size(summary.downloadBytes)}</b></div>
       <div class="fact"><span>RAM</span><b>{summary.ramMb / 1024} GB</b></div>
+      {#if summary.blocked?.length}
+        <div class="blocked">
+          <Icon name="warn" size={13} />
+          <span>{summary.blocked.length === 1 ? t("1 mod hay que bajarlo a mano", "1 mod must be downloaded by hand") : t(`${summary.blocked.length} mods hay que bajarlos a mano`, `${summary.blocked.length} mods must be downloaded by hand`)}: {t("sus autores no dejan bajarlos desde launchers. Después de instalar, Contenido te da los links.", "their authors don’t allow launcher downloads. After installing, Content gives you the links.")}</span>
+        </div>
+      {/if}
     {:else if summaryError}
       <p class="err small">{t("No se pudo leer el modpack.", "Couldn’t read the modpack.")}</p>
       <button class="btn-txt" onclick={loadSummary}><Icon name="refresh" size={13} />{t("Reintentar", "Retry")}</button>
@@ -289,6 +295,8 @@
 {/if}
 
 <style>
+  .blocked { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; padding: 8px 10px; border-radius: 10px; font-size: 11.5px; line-height: 1.4; color: var(--signal-warn); background: color-mix(in srgb, var(--signal-warn) 7%, transparent); border: 1px solid color-mix(in srgb, var(--signal-warn) 28%, transparent); }
+  .blocked span { color: var(--text); }
   .top { display: grid; grid-template-columns: auto 60px 1fr auto; gap: 14px; align-items: center; }
   .ico { width: 60px; height: 60px; border-radius: 15px; object-fit: cover; background: var(--bg-deep); box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 6px 14px rgba(0,0,0,.45); }
   .meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

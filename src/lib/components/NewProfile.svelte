@@ -35,7 +35,7 @@
         <button class="path" onclick={() => (step = "pack")}>
           <span class="p-ico pack"><Icon name="grid" size={22} /></span>
           <span class="p-title">Modpack</span>
-          <span class="sub">{t("Un pack armado de Modrinth, con sus mods y su configuración. CurseForge, pronto.", "A ready-made pack from Modrinth, with its mods and settings. CurseForge, soon.")}</span>
+          <span class="sub">{t("Un pack armado de Modrinth o CurseForge, con sus mods y su configuración.", "A ready-made pack from Modrinth or CurseForge, with its mods and settings.")}</span>
         </button>
         <button class="path" onclick={() => (step = "import")}>
           <span class="p-ico import"><Icon name="download" size={22} /></span>

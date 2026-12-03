@@ -183,7 +183,30 @@ export interface PackSummary {
   files: number;
   downloadBytes: number;
   ramMb: number;
+  /** CurseForge: mods que el autor no deja bajar desde launchers. */
+  blocked?: string[];
 }
+
+/** De dónde se busca: Modrinth o CurseForge. */
+export type Source = "modrinth" | "curseforge";
+
+/** Categoría de CurseForge (en inglés). */
+export interface CfCategory {
+  id: string;
+  name: string;
+  parent: string | null;
+}
+
+/** Mod de un modpack de CurseForge que hay que bajar a mano. */
+export interface MissingFile {
+  title: string;
+  file: string;
+  folder: string;
+  url: string;
+}
+
+/** Los proyectos de CurseForge tienen id `cf:<número>`. */
+export const isCf = (projectId: string) => projectId.startsWith("cf:");
 
 export type PackSource = { kind: "modrinth"; projectId: string; versionId: string } | { kind: "file"; token: string };
 
@@ -498,8 +521,13 @@ export const api = {
   accountSwitch: async (id: string) => (await b).invoke<AccountsView>("account_switch", { id }),
   accountRefresh: async (id: string) => (await b).invoke<AccountsView>("account_refresh", { id }),
   accountLogout: async (id: string) => (await b).invoke<AccountsView>("account_logout", { id }),
-  modrinthBrowse: async (query: string, kind: ContentKind, offset = 0, filters: { categories?: string[]; version?: string | null; loader?: string | null } = {}) =>
-    (await b).invoke<SearchPage>("modrinth_browse", { query, kind, offset, filters }),
+  modrinthBrowse: async (query: string, kind: ContentKind, offset = 0, filters: { categories?: string[]; version?: string | null; loader?: string | null } = {}, source: Source = "modrinth") =>
+    (await b).invoke<SearchPage>("modrinth_browse", { query, kind, offset, filters, source }),
+  /** Esta versión de Quark tiene key de CurseForge. */
+  curseforgeAvailable: async () => (await b).invoke<boolean>("curseforge_available"),
+  curseforgeCategories: async (kind: ContentKind | "modpack") => (await b).invoke<CfCategory[]>("curseforge_categories", { kind }),
+  /** Mods de un modpack de CurseForge que faltan bajar a mano (toma solo los que estén en Descargas). */
+  packMissing: async (profileId: string) => (await b).invoke<MissingFile[]>("pack_missing", { profileId }),
   /** Con qué versiones de Minecraft anda un proyecto, por cargador. */
   modrinthCompat: async (projectId: string) => (await b).invoke<Record<string, string[]>>("modrinth_compat", { projectId }),
   /** `world`: como data pack en ese mundo (carpeta dentro de saves/). */
@@ -526,7 +554,7 @@ export const api = {
   importScan: async () => (await b).invoke<ImportFound[]>("import_scan"),
   importSizes: async (gameDir: string) => (await b).invoke<ImportSizes>("import_sizes", { gameDir }),
   importProfile: async (gameDir: string, options: ImportOptions) => (await b).invoke<Profile>("import_profile", { gameDir, options }),
-  modpackSearch: async (query: string, offset = 0, filters: PackFilters = {}) => (await b).invoke<PackPage>("modpack_search", { query, offset, filters }),
+  modpackSearch: async (query: string, offset = 0, filters: PackFilters = {}, source: Source = "modrinth") => (await b).invoke<PackPage>("modpack_search", { query, offset, filters, source }),
   modpackDetail: async (projectId: string) => (await b).invoke<PackDetail>("modpack_detail", { projectId }),
   modpackSummary: async (projectId: string | null, versionId: string) => (await b).invoke<PackSummary>("modpack_summary", { projectId, versionId }),
   modpackFileSummary: async (data: string) => (await b).invoke<{ token: string; summary: PackSummary }>("modpack_file_summary", { data }),

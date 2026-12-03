@@ -1,3 +1,5 @@
+pub mod cfpack;
+pub mod curseforge;
 pub mod download;
 pub mod fabric;
 pub mod fabricmeta;

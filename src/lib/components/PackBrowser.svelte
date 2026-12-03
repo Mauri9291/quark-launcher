@@ -1,15 +1,19 @@
 <script lang="ts">
   import { t } from "$lib/i18n.svelte";
-  // Ventana de modpacks: populares de Modrinth (o búsqueda), importar .mrpack y la ficha.
+  // Ventana de modpacks: populares de Modrinth o CurseForge (o búsqueda), importar un .mrpack o
+  // un zip de CurseForge, y la ficha.
   import Icon from "./Icon.svelte";
   import PackDetail from "./PackDetail.svelte";
-  import { api, type PackHit, type PackSummary } from "$lib/api";
+  import { api, type CfCategory, type PackHit, type PackSummary, type Source } from "$lib/api";
   import { compact, LOADER_NAMES, store } from "$lib/store.svelte";
   import { onMount } from "svelte";
 
   let { onback, onclose }: { onback: () => void; onclose: () => void } = $props();
 
   let query = $state("");
+  let source = $state<Source>("modrinth");
+  /** Categorías de modpacks de CurseForge (en inglés, de su API). */
+  let cfCats = $state<CfCategory[]>([]);
   let hits = $state<PackHit[]>([]);
   let total = $state(0);
   let loading = $state(false);
@@ -36,7 +40,15 @@
     ["quests", () => t("Misiones", "Quests")],
     ["technology", () => t("Tecnología", "Technology")],
   ];
-  const catName = (id: string) => CATEGORIES.find(([c]) => c === id)?.[1]() ?? id;
+  const catList = $derived<[string, () => string][]>(source === "curseforge" ? cfCats.map((c) => [c.id, () => c.name]) : CATEGORIES);
+  const catName = (id: string) => catList.find(([c]) => c === id)?.[1]() ?? id;
+  function setSource(s: Source) {
+    if (s === source) return;
+    source = s;
+    cats = [];
+    if (s === "curseforge" && !cfCats.length) api.curseforgeCategories("modpack").then((c) => (cfCats = c), () => {});
+    load(true);
+  }
   let cats = $state<string[]>([]);
   let mcVersion = $state<string | null>(null);
   let loaderF = $state<string | null>(null);
@@ -57,7 +69,7 @@
     loading = true;
     error = null;
     try {
-      const page = await api.modpackSearch(query, reset ? 0 : hits.length, { categories: cats, version: mcVersion, loader: loaderF });
+      const page = await api.modpackSearch(query, reset ? 0 : hits.length, { categories: cats, version: mcVersion, loader: loaderF }, source);
       if (my !== seq) return;
       // Al paginar, Modrinth puede repetir un pack si el orden cambió entre pedidos (descargas
       // en vivo); repetido rompe el #each con clave.
@@ -131,13 +143,13 @@
   </div>
 
   <div class="bar">
-    <label class="h-search"><Icon name="search" size={14} /><input placeholder={t("Buscar modpacks en Modrinth", "Search modpacks on Modrinth")} bind:value={query} oninput={onInput} /></label>
+    <label class="h-search"><Icon name="search" size={14} /><input placeholder={source === "curseforge" ? t("Buscar modpacks en CurseForge", "Search modpacks on CurseForge") : t("Buscar modpacks en Modrinth", "Search modpacks on Modrinth")} bind:value={query} oninput={onInput} /></label>
     <div class="h-segment src">
-      <button class="h-segment-btn active">Modrinth</button>
-      <button class="h-segment-btn" disabled title={t("Llega cuando CurseForge apruebe la key", "Comes when CurseForge approves the key")}>CurseForge · {t("pronto", "soon")}</button>
+      <button class="h-segment-btn" class:active={source === "modrinth"} onclick={() => setSource("modrinth")}>Modrinth</button>
+      <button class="h-segment-btn" class:active={source === "curseforge"} disabled={!store.curseforge} title={store.curseforge ? "" : t("Esta versión de Quark no tiene acceso a CurseForge", "This Quark build has no CurseForge access")} onclick={() => setSource("curseforge")}>CurseForge</button>
       <button class="h-segment-btn" disabled={fileBusy} onclick={() => fileInput?.click()}>{fileBusy ? t("Leyendo…", "Reading…") : t("Desde archivo", "From file")}</button>
     </div>
-    <input bind:this={fileInput} type="file" accept=".mrpack" hidden onchange={pickFile} />
+    <input bind:this={fileInput} type="file" accept=".mrpack,.zip" hidden onchange={pickFile} />
   </div>
   {#if fileError}
     <div class="ferr">
@@ -155,7 +167,7 @@
       </button>
       {#if menu === "cat"}
         <div class="h-select-menu fmenu" role="listbox" aria-multiselectable="true">
-          {#each CATEGORIES as [id, name] (id)}
+          {#each catList as [id, name] (id)}
             <button class="h-select-opt" class:active={cats.includes(id)} role="option" aria-selected={cats.includes(id)} onclick={() => toggleCat(id)}>
               <span>{name()}</span>{#if cats.includes(id)}<Icon name="check" size={13} />{/if}
             </button>

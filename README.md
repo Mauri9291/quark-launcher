@@ -33,6 +33,8 @@ See the [privacy policy](PRIVACY.md).
 
 Tauri 2, Rust and Svelte.
 
+CurseForge needs an API key, which is not in this repository. Set `CURSEFORGE_API_KEY` in the environment when building and it is compiled in; without it, Quark only uses Modrinth.
+
 ## Disclaimer
 
 NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.

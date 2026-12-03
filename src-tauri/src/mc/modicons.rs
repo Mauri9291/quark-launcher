@@ -19,17 +19,21 @@ fn dir(paths: &Paths) -> PathBuf {
     paths.root.join("cache").join("modicons")
 }
 
-/// Los IDs de Modrinth son alfanuméricos: cualquier otra cosa no es un nombre de archivo válido.
+/// Los IDs de Modrinth son alfanuméricos y los de CurseForge, `cf:<número>` (se guarda como
+/// `cf-<número>`): cualquier otra cosa no es un nombre de archivo válido.
 fn file(paths: &Paths, project: &str) -> Result<PathBuf> {
-    if project.is_empty() || project.len() > 64 || !project.chars().all(|c| c.is_ascii_alphanumeric()) {
-        bail!("ID de proyecto inválido");
-    }
-    Ok(dir(paths).join(project))
+    let name = match project.strip_prefix("cf:") {
+        Some(n) if !n.is_empty() && n.len() <= 20 && n.chars().all(|c| c.is_ascii_digit()) => format!("cf-{n}"),
+        Some(_) => bail!("ID de proyecto inválido"),
+        None if !project.is_empty() && project.len() <= 64 && project.chars().all(|c| c.is_ascii_alphanumeric()) => project.to_string(),
+        None => bail!("ID de proyecto inválido"),
+    };
+    Ok(dir(paths).join(name))
 }
 
-/// Solo se baja del CDN de Modrinth (la URL llega desde la página).
+/// Solo se baja de los CDN de Modrinth y CurseForge (la URL llega desde la página).
 fn allowed(url: &str) -> bool {
-    url::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.host_str() == Some("cdn.modrinth.com"))
+    url::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && matches!(u.host_str(), Some("cdn.modrinth.com" | "media.forgecdn.net")))
 }
 
 pub fn mime(bytes: &[u8]) -> &'static str {

@@ -29,6 +29,8 @@ class Store {
   tasks = $state<Record<string, Task>>({});
   logs = $state<Record<string, string[]>>({});
   view = $state<View>({ name: "library" });
+  /** Esta versión tiene key de CurseForge (si no, solo Modrinth). */
+  curseforge = $state(false);
   manifest = $state<Manifest | null>(null);
   manifestError = $state<string | null>(null);
   /** Aviso flotante (.h-banner) */
@@ -80,6 +82,7 @@ class Store {
   }
 
   async init() {
+    api.curseforgeAvailable().then((v) => (this.curseforge = v), () => {});
     this.info = await api.appInfo();
     await this.refresh();
     this.accounts = await api.accountsGet();

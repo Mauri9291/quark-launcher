@@ -5,7 +5,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::mc::{fabric, install, modrinth, servers, shots, launch, logxml, paths, profiles, version, worlds};
+use crate::mc::{cfpack, curseforge, fabric, install, modrinth, servers, shots, launch, logxml, paths, profiles, version, worlds};
 use crate::accounts;
 use crate::auth::{self, Account, AccountStatus};
 use crate::{AppState, Running};
@@ -1068,19 +1068,41 @@ pub async fn account_logout(state: State<'_, AppState>, id: String) -> Res<Accou
 
 /// Explorar: buscar sin perfil, con filtros.
 #[tauri::command]
-pub async fn modrinth_browse(state: State<'_, AppState>, query: String, kind: String, offset: Option<u64>, filters: Option<modrinth::BrowseFilters>) -> Res<modrinth::SearchPage> {
-    modrinth::browse(&state.modrinth, &state.modrinth_cache, &query, &kind, offset.unwrap_or(0), &filters.unwrap_or_default()).await.map_err(err)
+pub async fn modrinth_browse(state: State<'_, AppState>, query: String, kind: String, offset: Option<u64>, filters: Option<modrinth::BrowseFilters>, source: Option<String>) -> Res<modrinth::SearchPage> {
+    let f = filters.unwrap_or_default();
+    if source.as_deref() == Some("curseforge") {
+        return curseforge::browse(&state.modrinth_cache, &query, &kind, offset.unwrap_or(0), &f).await.map_err(err);
+    }
+    modrinth::browse(&state.modrinth, &state.modrinth_cache, &query, &kind, offset.unwrap_or(0), &f).await.map_err(err)
+}
+
+/// Hay key de CurseForge en esta versión.
+#[tauri::command]
+pub fn curseforge_available() -> bool {
+    curseforge::available()
+}
+
+/// Categorías de CurseForge de un tipo (para los filtros de Explorar).
+#[tauri::command]
+pub async fn curseforge_categories(state: State<'_, AppState>, kind: String) -> Res<Vec<curseforge::Category>> {
+    curseforge::categories(&state.modrinth_cache, &kind).await.map_err(err)
 }
 
 /// Con qué versiones y cargadores anda un proyecto (para elegir dónde instalarlo).
 #[tauri::command]
 pub async fn modrinth_compat(state: State<'_, AppState>, project_id: String) -> Res<std::collections::HashMap<String, Vec<String>>> {
+    if curseforge::is_cf(&project_id) {
+        return curseforge::compat(&state.modrinth_cache, &project_id).await.map_err(err);
+    }
     modrinth::compat(&state.modrinth, &state.modrinth_cache, &project_id).await.map_err(err)
 }
 
 #[tauri::command]
 pub async fn modrinth_install(state: State<'_, AppState>, profile_id: String, project_id: String, world: Option<String>) -> Res<Vec<String>> {
     idle(&state, &profile_id)?;
+    if curseforge::is_cf(&project_id) {
+        return curseforge::install(&state.paths, &profile_id, &project_id, world.as_deref()).await.map_err(err);
+    }
     modrinth::install(&state.modrinth, &state.paths, &profile_id, &project_id, world.as_deref()).await.map_err(err)
 }
 
@@ -1103,6 +1125,9 @@ pub fn content_toggle(state: State<AppState>, profile_id: String, project_id: St
 
 #[tauri::command]
 pub async fn content_versions(state: State<'_, AppState>, profile_id: String, project_id: String, all: Option<bool>) -> Res<Vec<modrinth::VersionOpt>> {
+    if curseforge::is_cf(&project_id) {
+        return curseforge::versions(&state.paths, &profile_id, &project_id, all.unwrap_or(false)).await.map_err(err);
+    }
     modrinth::versions(&state.modrinth, &state.paths, &profile_id, &project_id, all.unwrap_or(false)).await.map_err(err)
 }
 
@@ -1122,6 +1147,9 @@ pub async fn content_set_version(
     strict: Option<bool>,
 ) -> Res<modrinth::SetResult> {
     idle(&state, &profile_id)?;
+    if curseforge::is_cf(&project_id) {
+        return curseforge::set_version(&state.paths, &profile_id, &project_id, &version_id).await.map_err(err);
+    }
     modrinth::set_version(&state.modrinth, &state.paths, &profile_id, &project_id, &version_id, strict.unwrap_or(false)).await.map_err(err)
 }
 
@@ -1132,7 +1160,11 @@ pub async fn content_check_updates(state: State<'_, AppState>, profile_id: Strin
 
 /// Abre la página del proyecto en Modrinth (solo ese dominio).
 #[tauri::command]
-pub fn open_modrinth(project_id: String) -> Res<()> {
+pub async fn open_modrinth(project_id: String) -> Res<()> {
+    if curseforge::is_cf(&project_id) {
+        let url = curseforge::website_of(&project_id).await.map_err(err)?;
+        return open::that_detached(url).map_err(|e| e.to_string());
+    }
     if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(loc("Id inválido".into()));
     }
@@ -1261,17 +1293,28 @@ fn decode_pack(data: &str) -> Res<Vec<u8>> {
 }
 
 #[tauri::command]
-pub async fn modpack_search(state: State<'_, AppState>, query: String, offset: Option<u64>, filters: Option<modpacks::PackFilters>) -> Res<modpacks::PackPage> {
+pub async fn modpack_search(state: State<'_, AppState>, query: String, offset: Option<u64>, filters: Option<modpacks::PackFilters>, source: Option<String>) -> Res<modpacks::PackPage> {
+    if source.as_deref() == Some("curseforge") {
+        return cfpack::search(&state.modrinth_cache, &query, offset.unwrap_or(0), &filters.unwrap_or_default()).await.map_err(err);
+    }
     modpacks::search(&state.modrinth, &state.modrinth_cache, &query, offset.unwrap_or(0), &filters.unwrap_or_default()).await.map_err(err)
 }
 
 #[tauri::command]
 pub async fn modpack_detail(state: State<'_, AppState>, project_id: String) -> Res<modpacks::PackDetail> {
+    if curseforge::is_cf(&project_id) {
+        return cfpack::detail(&state.modrinth_cache, &project_id).await.map_err(err);
+    }
     modpacks::detail(&state.modrinth, &state.modrinth_cache, &project_id).await.map_err(err)
 }
 
 #[tauri::command]
 pub async fn modpack_summary(state: State<'_, AppState>, project_id: Option<String>, version_id: String) -> Res<modpacks::PackSummary> {
+    if let Some(pid) = project_id.as_deref().filter(|p| curseforge::is_cf(p)) {
+        let bytes = cfpack::zip_bytes(&state.paths, pid, &version_id).await.map_err(err)?;
+        let plan = cfpack::plan(&bytes).await.map_err(err)?;
+        return Ok(cfpack::summarize(&plan));
+    }
     let bytes = modpacks::mrpack_bytes(&state.modrinth, &state.paths, project_id.as_deref(), &version_id).await.map_err(err)?;
     let index = mrpack::read_index(&bytes).map_err(err)?;
     Ok(modpacks::summarize(&index))
@@ -1290,11 +1333,19 @@ pub struct FileSummary {
 pub async fn modpack_file_summary(state: State<'_, AppState>, data: String) -> Res<FileSummary> {
     let (bytes, summary) = tokio::task::spawn_blocking(move || -> Res<_> {
         let bytes = decode_pack(&data)?;
+        if cfpack::is_cf_pack(&bytes) {
+            return Ok((bytes, None));
+        }
         let index = mrpack::read_index(&bytes).map_err(err)?;
-        Ok((bytes, modpacks::summarize(&index)))
+        Ok((bytes, Some(modpacks::summarize(&index))))
     })
     .await
     .map_err(|e| e.to_string())??;
+    // Un zip de CurseForge se resuelve contra su API.
+    let summary = match summary {
+        Some(s) => s,
+        None => cfpack::summarize(&cfpack::plan(&bytes).await.map_err(err)?),
+    };
     let token = format!("{:016x}", rand::random::<u64>());
     *state.pack_file.lock().unwrap() = Some((token.clone(), Arc::new(bytes)));
     Ok(FileSummary { token, summary })
@@ -1320,6 +1371,12 @@ pub enum PackSource {
 #[tauri::command]
 pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source: PackSource, server: Option<ServerRef>) -> Res<profiles::Profile> {
     let (bytes, title, icon, pack) = match source {
+        PackSource::Modrinth { project_id, version_id } if curseforge::is_cf(&project_id) => {
+            let d = cfpack::detail(&state.modrinth_cache, &project_id).await.map_err(err)?;
+            let bytes = cfpack::zip_bytes(&state.paths, &project_id, &version_id).await.map_err(err)?;
+            let pack = profiles::PackRef { source: "curseforge".into(), project_id: Some(project_id), version_id: Some(version_id) };
+            (Arc::new(bytes), Some(d.title), d.icon_url, pack)
+        }
         PackSource::Modrinth { project_id, version_id } => {
             let d = modpacks::detail(&state.modrinth, &state.modrinth_cache, &project_id).await.map_err(err)?;
             let bytes = modpacks::mrpack_bytes(&state.modrinth, &state.paths, Some(&d.project_id), &version_id).await.map_err(err)?;
@@ -1334,7 +1391,12 @@ pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source:
             (bytes, None, None, profiles::PackRef { source: "file".into(), project_id: None, version_id: None })
         }
     };
-    let index = mrpack::read_index(&bytes).map_err(err)?;
+    // CurseForge: el plan (archivos resueltos contra la API) se arma antes de crear el perfil.
+    let cf_plan = if cfpack::is_cf_pack(&bytes) { Some(Arc::new(cfpack::plan(&bytes).await.map_err(err)?)) } else { None };
+    let index = match &cf_plan {
+        Some(pl) => pl.index.clone(),
+        None => mrpack::read_index(&bytes).map_err(err)?,
+    };
     let p = mrpack::create_profile(&state.paths, &index, title, pack).map_err(err)?;
     if let Err(e) = claim(&state, &p.id) {
         let _ = profiles::delete(&state.paths, &p.id);
@@ -1361,7 +1423,10 @@ pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source:
             // Sin do_prepare: ese marca el perfil como instalado antes de bajar los mods.
             let profile = profiles::get(&state.paths, &id)?;
             install::prepare(&state.http, &state.paths, &profile, install_emitter(&app2)).await?;
-            mrpack::install_files(&state.http, &state.paths, &id, &bytes, install_emitter(&app2)).await
+            match &cf_plan {
+                Some(pl) => cfpack::install_files(&state.http, &state.paths, &id, &bytes, pl, install_emitter(&app2)).await,
+                None => mrpack::install_files(&state.http, &state.paths, &id, &bytes, install_emitter(&app2)).await,
+            }
         }
         .await;
         let mut error = result.as_ref().err().map(err_ref);
@@ -1374,6 +1439,15 @@ pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source:
         emit_state(&app2, GameState { id: id.clone(), state: "stopped", code: None, error, started_ms: None });
     });
     Ok(p)
+}
+
+/// Mods de un modpack de CurseForge que hay que bajar a mano y todavía no están.
+#[tauri::command]
+pub fn pack_missing(state: State<AppState>, profile_id: String) -> Res<Vec<cfpack::Missing>> {
+    profiles::get(&state.paths, &profile_id).map_err(err)?;
+    // Mientras el juego está abierto no se copia nada a su carpeta.
+    let dl = if state.busy.lock().unwrap().contains(&profile_id) { None } else { cfpack::downloads_dir() };
+    Ok(cfpack::missing(&state.paths, &profile_id, dl.as_deref()))
 }
 
 /// Perfiles de otros launchers instalados en la PC (Prism, Modrinth App, CurseForge).

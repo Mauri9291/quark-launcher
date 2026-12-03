@@ -179,6 +179,34 @@ fn override_plan<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>)
     Ok(plan)
 }
 
+/// Copia una carpeta del zip (los overrides de un modpack de CurseForge, que pueden tener otro
+/// nombre) a la carpeta del juego. Valida todas las rutas antes de escribir la primera.
+pub fn extract_dir(bytes: &[u8], prefix: &str, game_dir: &Path) -> Result<u32> {
+    let mut zip = open(bytes)?;
+    let prefix = format!("{}/", prefix.trim_end_matches('/'));
+    let mut plan = Vec::new();
+    for i in 0..zip.len() {
+        let f = zip.by_index(i)?;
+        if f.is_dir() {
+            continue;
+        }
+        if let Some(rest) = f.name().strip_prefix(&prefix) {
+            plan.push((i, safe_rel(rest)?));
+        }
+    }
+    for (i, rel) in &plan {
+        let mut f = zip.by_index(*i)?;
+        let dest = game_dir.join(rel);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut data = Vec::new();
+        f.read_to_end(&mut data)?;
+        std::fs::write(&dest, data).with_context(|| format!("No se pudo escribir {}", dest.display()))?;
+    }
+    Ok(plan.len() as u32)
+}
+
 /// Copia `overrides/` y después `client-overrides/` (pisa) a la carpeta del juego.
 /// Valida todas las rutas antes de escribir la primera.
 pub fn extract_overrides(bytes: &[u8], game_dir: &Path) -> Result<u32> {

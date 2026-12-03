@@ -83,6 +83,8 @@ pub struct PackSummary {
     pub files: usize,
     pub download_bytes: u64,
     pub ram_mb: u32,
+    /// CurseForge: mods que el autor no deja bajar desde launchers (hay que bajarlos a mano).
+    pub blocked: Vec<String>,
 }
 
 fn strs(v: &Value) -> Vec<String> {
@@ -253,6 +255,7 @@ pub fn summarize(index: &PackIndex) -> PackSummary {
         mods,
         files: index.files.len(),
         download_bytes: index.files.iter().map(|f| f.size).sum(),
+        blocked: Vec::new(),
     }
 }
 
