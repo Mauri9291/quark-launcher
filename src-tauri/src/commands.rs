@@ -1048,16 +1048,16 @@ pub async fn account_logout(state: State<'_, AppState>, id: String) -> Res<Accou
 // Modrinth y contenido de los perfiles
 // ---------------------------------------------------------------------------
 
+/// Explorar: buscar sin perfil, con filtros.
 #[tauri::command]
-pub async fn modrinth_search(
-    state: State<'_, AppState>,
-    profile_id: String,
-    query: String,
-    kind: String,
-    offset: Option<u64>,
-) -> Res<modrinth::SearchPage> {
-    let p = profiles::get(&state.paths, &profile_id).map_err(err)?;
-    modrinth::search(&state.modrinth, &state.modrinth_cache, &query, &kind, &p, offset.unwrap_or(0)).await.map_err(err)
+pub async fn modrinth_browse(state: State<'_, AppState>, query: String, kind: String, offset: Option<u64>, filters: Option<modrinth::BrowseFilters>) -> Res<modrinth::SearchPage> {
+    modrinth::browse(&state.modrinth, &state.modrinth_cache, &query, &kind, offset.unwrap_or(0), &filters.unwrap_or_default()).await.map_err(err)
+}
+
+/// Con qué versiones y cargadores anda un proyecto (para elegir dónde instalarlo).
+#[tauri::command]
+pub async fn modrinth_compat(state: State<'_, AppState>, project_id: String) -> Res<std::collections::HashMap<String, Vec<String>>> {
+    modrinth::compat(&state.modrinth, &state.modrinth_cache, &project_id).await.map_err(err)
 }
 
 #[tauri::command]

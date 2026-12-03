@@ -227,6 +227,10 @@ pub fn delete(paths: &Paths, id: &str) -> Result<()> {
     if id.is_empty() || id.contains(['/', '\\', '.']) || !dir.starts_with(paths.instances()) {
         bail!("Id de perfil inválido");
     }
+    // Ya no está (lo borró otro proceso): para la UI es lo mismo que haberlo borrado.
+    if !dir.exists() {
+        return Ok(());
+    }
     std::fs::remove_dir_all(&dir).with_context(|| format!("No se pudo borrar {}", dir.display()))?;
     Ok(())
 }

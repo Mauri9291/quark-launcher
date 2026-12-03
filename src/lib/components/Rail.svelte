@@ -46,10 +46,10 @@
     try {
       await api.deleteProfile(p.id);
       if (store.view.name === "profile" && store.view.id === p.id) store.view = { name: "library" };
-      await store.refresh();
     } catch (e) {
       store.banner = { kind: "warn", text: String(e) };
     }
+    await store.refresh();
   }
 </script>
 

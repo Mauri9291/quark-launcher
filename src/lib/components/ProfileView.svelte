@@ -192,6 +192,7 @@
     } catch (e) {
       confirmDelete = false;
       store.banner = { kind: "warn", text: String(e) };
+      await store.refresh();
     }
   }
 

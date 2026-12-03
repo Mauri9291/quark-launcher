@@ -305,11 +305,16 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return [...running].map(([rid, s]) => ({ id: rid, state: "running", startedMs: s })) as T;
     case "open_game_dir":
       return undefined as T;
-    case "modrinth_search": {
+    case "modrinth_browse": {
       const q = String(args.query ?? "").toLowerCase();
-      const hits = SAMPLE.filter((h) => !q || h.title.toLowerCase().includes(q));
+      const f = (args.filters ?? {}) as { categories?: string[] };
+      const hits = SAMPLE.filter((h) => (!q || h.title.toLowerCase().includes(q)) && (f.categories ?? []).every((c) => h.categories.includes(c)));
       return { hits, total: hits.length, offset: 0 } as T;
     }
+    case "modrinth_compat":
+      await wait(300);
+      // Para probar: anda en Fabric y Quilt de 1.21.x y en NeoForge 1.21.1.
+      return { fabric: ["1.21.10", "1.21.8", "1.21.1"], quilt: ["1.21.1"], neoforge: ["1.21.1"], iris: ["1.21.10", "1.21.1"] } as T;
     case "modrinth_install": {
       await wait(800);
       const pid = String(args.profileId);

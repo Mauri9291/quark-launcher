@@ -142,30 +142,75 @@ pub struct SearchPage {
     pub offset: u64,
 }
 
-pub async fn search(
-    client: &reqwest::Client,
-    cache: &tokio::sync::Mutex<Cache>,
-    query: &str,
-    kind: &str,
-    profile: &Profile,
-    offset: u64,
-) -> Result<SearchPage> {
-    let loaders = loaders_for(kind, profile)?;
-    let mut facets = vec![
-        vec![format!("project_type:{kind}")],
-        vec![format!("versions:{}", profile.mc_version)],
-    ];
-    if kind != "resourcepack" {
-        facets.push(loaders.iter().map(|l| format!("categories:{l}")).collect());
+/// Filtros de Explorar (sin perfil): categorías (todas a la vez), versión de Minecraft y cargador.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BrowseFilters {
+    pub categories: Vec<String>,
+    pub version: Option<String>,
+    pub loader: Option<String>,
+}
+
+/// Un valor seguro para un facet (categorías como `512x+`, `8x-`, versiones como `1.20.1`).
+fn facet_value(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 40 && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.+ ".contains(c))
+}
+
+fn browse_facets(kind: &str, f: &BrowseFilters) -> Vec<Vec<String>> {
+    let mut out = vec![vec![format!("project_type:{kind}")]];
+    for c in f.categories.iter().filter(|c| facet_value(c)) {
+        out.push(vec![format!("categories:{c}")]);
     }
-    let facets = serde_json::to_string(&facets)?;
+    if let Some(v) = f.version.as_deref().filter(|v| facet_value(v)) {
+        out.push(vec![format!("versions:{v}")]);
+    }
+    // El cargador solo filtra mods (los shaders dicen iris/optifine; los resource packs, nada).
+    if kind == "mod" {
+        match f.loader.as_deref() {
+            // Quilt carga también los mods de Fabric.
+            Some("quilt") => out.push(vec!["categories:quilt".into(), "categories:fabric".into()]),
+            Some(l @ ("fabric" | "forge" | "neoforge")) => out.push(vec![format!("categories:{l}")]),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Buscar en Modrinth sin atarse a un perfil (Explorar): el perfil se elige al instalar.
+pub async fn browse(client: &reqwest::Client, cache: &tokio::sync::Mutex<Cache>, query: &str, kind: &str, offset: u64, f: &BrowseFilters) -> Result<SearchPage> {
+    if folder_for(kind).is_none() {
+        bail!("Tipo de contenido no soportado: {kind}");
+    }
+    let facets = serde_json::to_string(&browse_facets(kind, f))?;
     let index = if query.trim().is_empty() { "downloads" } else { "relevance" };
-    let url = format!(
-        "{API}/search?query={}&facets={}&index={index}&limit=20&offset={offset}",
-        enc(query.trim()),
-        enc(&facets)
-    );
+    let url = format!("{API}/search?query={}&facets={}&index={index}&limit=20&offset={offset}", enc(query.trim()), enc(&facets));
     let v = cached(client, cache, url).await?;
+    Ok(parse_page(&v, offset))
+}
+
+/// Con qué versiones de Minecraft anda un proyecto, por cargador (`fabric` → [1.21.1, …]).
+/// Los resource packs dicen `minecraft`; los shaders, `iris`/`optifine`/`canvas`.
+pub async fn compat(client: &reqwest::Client, cache: &tokio::sync::Mutex<Cache>, project_id: &str) -> Result<HashMap<String, Vec<String>>> {
+    if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        bail!("Id inválido");
+    }
+    let v = cached(client, cache, format!("{API}/project/{project_id}/version")).await?;
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for ver in v.as_array().into_iter().flatten() {
+        let games: Vec<String> = ver["game_versions"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(String::from)).collect();
+        for l in ver["loaders"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            let e = out.entry(l.to_string()).or_default();
+            for g in &games {
+                if !e.contains(g) {
+                    e.push(g.clone());
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn parse_page(v: &Value, offset: u64) -> SearchPage {
     let s = |x: &Value| x.as_str().unwrap_or_default().to_string();
     let hits = v["hits"]
         .as_array()
@@ -189,7 +234,7 @@ pub async fn search(
                 .collect()
         })
         .unwrap_or_default();
-    Ok(SearchPage { hits, total: v["total_hits"].as_u64().unwrap_or(0), offset })
+    SearchPage { hits, total: v["total_hits"].as_u64().unwrap_or(0), offset }
 }
 
 // ---------------------------------------------------------------------------
@@ -950,5 +995,16 @@ mod tests {
         std::fs::write(updates_file(&paths, "p"), serde_json::to_vec(&old).unwrap()).unwrap();
         assert!(updates(&offline, &paths, "p", false).await.is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn facets_de_explorar() {
+        let f = BrowseFilters { categories: vec!["magic".into(), "512x+".into(), "x\"]".into()], version: Some("1.20.1".into()), loader: Some("quilt".into()) };
+        let got = browse_facets("mod", &f);
+        assert_eq!(got.len(), 5);
+        assert_eq!(got[2], vec!["categories:512x+".to_string()]);
+        assert_eq!(got[4], vec!["categories:quilt".to_string(), "categories:fabric".to_string()]);
+        // En shaders el cargador no filtra.
+        assert_eq!(browse_facets("shader", &f).len(), 4);
     }
 }

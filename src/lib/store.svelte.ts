@@ -89,6 +89,8 @@ class Store {
     if (!this.accounts.accounts.length) this.view = { name: "player" };
     for (const r of await api.runningProfiles()) this.tasks[r.id] = { state: "running", startedMs: r.startedMs };
 
+    // Volver a Quark: releer los perfiles por si cambiaron afuera (carpeta borrada a mano, etc.).
+    if (typeof window !== "undefined") window.addEventListener("focus", () => this.refresh());
     api.on<GameState>("game-state", (s) => {
       const prev = this.tasks[s.id];
       this.tasks[s.id] = {

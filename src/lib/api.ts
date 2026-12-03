@@ -427,8 +427,10 @@ export const api = {
   accountSwitch: async (id: string) => (await b).invoke<AccountsView>("account_switch", { id }),
   accountRefresh: async (id: string) => (await b).invoke<AccountsView>("account_refresh", { id }),
   accountLogout: async (id: string) => (await b).invoke<AccountsView>("account_logout", { id }),
-  modrinthSearch: async (profileId: string, query: string, kind: ContentKind, offset = 0) =>
-    (await b).invoke<SearchPage>("modrinth_search", { profileId, query, kind, offset }),
+  modrinthBrowse: async (query: string, kind: ContentKind, offset = 0, filters: { categories?: string[]; version?: string | null; loader?: string | null } = {}) =>
+    (await b).invoke<SearchPage>("modrinth_browse", { query, kind, offset, filters }),
+  /** Con qué versiones de Minecraft anda un proyecto, por cargador. */
+  modrinthCompat: async (projectId: string) => (await b).invoke<Record<string, string[]>>("modrinth_compat", { projectId }),
   modrinthInstall: async (profileId: string, projectId: string) =>
     (await b).invoke<string[]>("modrinth_install", { profileId, projectId }),
   contentList: async (profileId: string) => (await b).invoke<ContentItem[]>("content_list", { profileId }),
