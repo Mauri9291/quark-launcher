@@ -7,7 +7,6 @@
 //! - Hasta que Mojang apruebe la app, `login_with_xbox` responde 403: la cuenta queda
 //!   "esperando aprobación" con todo lo anterior funcionando.
 
-use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -22,14 +21,13 @@ pub const CLIENT_ID: &str = "40687c99-10ab-47ef-9d55-67aa1386aae9";
 const AUTHORIZE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
 const TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 const SCOPE: &str = "XboxLive.signin offline_access";
-const KEYRING_SERVICE: &str = "Quark";
-const KEYRING_REFRESH: &str = "microsoft-refresh";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 // ---------------------------------------------------------------------------
 // Tipos
 // ---------------------------------------------------------------------------
 
+use crate::accounts;
 pub use crate::accounts::{Account, AccountStatus};
 
 /// Token de Minecraft en memoria.
@@ -63,41 +61,6 @@ impl std::error::Error for MojangPending {}
 // ---------------------------------------------------------------------------
 // Guardado
 // ---------------------------------------------------------------------------
-
-fn keyring_entry() -> Result<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_REFRESH).context("No se pudo abrir el Administrador de credenciales")
-}
-
-fn save_refresh(token: &str) -> Result<()> {
-    keyring_entry()?.set_password(token).context("No se pudo guardar la sesión en el Administrador de credenciales")
-}
-
-fn load_refresh() -> Result<Option<String>> {
-    match keyring_entry()?.get_password() {
-        Ok(t) => Ok(Some(t)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(e).context("No se pudo leer la sesión del Administrador de credenciales"),
-    }
-}
-
-pub fn load_account(root: &Path) -> Option<Account> {
-    let bytes = std::fs::read(root.join("account.json")).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-pub fn save_account(root: &Path, a: &Account) -> Result<()> {
-    std::fs::write(root.join("account.json"), serde_json::to_vec_pretty(a)?)?;
-    Ok(())
-}
-
-pub fn logout(root: &Path) -> Result<()> {
-    match keyring_entry()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => {}
-        Err(e) => return Err(e).context("No se pudo borrar la sesión del Administrador de credenciales"),
-    }
-    let _ = std::fs::remove_file(root.join("account.json"));
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // Paso 1: Microsoft con PKCE y redirección local
@@ -176,12 +139,12 @@ async fn wait_for_code(listeners: Vec<TcpListener>, state: &str) -> Result<Strin
 }
 
 #[derive(Deserialize)]
-struct MsTokens {
+struct TokenResponse {
     access_token: String,
     refresh_token: Option<String>,
 }
 
-async fn ms_token(client: &reqwest::Client, form: &[(&str, &str)]) -> Result<MsTokens> {
+async fn ms_token(client: &reqwest::Client, form: &[(&str, &str)]) -> Result<TokenResponse> {
     let resp = client.post(TOKEN_URL).form(form).send().await.context("No hay conexión con Microsoft")?;
     let status = resp.status();
     let body: Value = resp.json().await.unwrap_or_default();
@@ -197,7 +160,7 @@ pub async fn login_microsoft(
     client: &reqwest::Client,
     cancel: tokio::sync::oneshot::Receiver<()>,
     on_step: OnStep<'_>,
-) -> Result<String> {
+) -> Result<MsTokens> {
     let v4 = TcpListener::bind("127.0.0.1:0").await.context("No se pudo abrir un puerto local")?;
     let port = v4.local_addr()?.port();
     let mut listeners = vec![v4];
@@ -244,16 +207,28 @@ pub async fn login_microsoft(
         ],
     )
     .await?;
-    if let Some(r) = &tokens.refresh_token {
-        save_refresh(r)?;
-    }
     on_step(Step { step: "microsoft", state: "done" });
-    Ok(tokens.access_token)
+    Ok(MsTokens { access: tokens.access_token, refresh: tokens.refresh_token })
 }
 
-/// Pide un access token nuevo con el refresh guardado (que Microsoft rota en cada uso).
-pub async fn refresh_microsoft(client: &reqwest::Client) -> Result<String> {
-    let refresh = load_refresh()?.ok_or_else(|| anyhow!("Iniciá sesión con tu cuenta de Microsoft"))?;
+/// Tokens de Microsoft de un login nuevo. El refresh se guarda recién cuando se sabe de qué
+/// cuenta es (después de `chain`), con `accounts::save_refresh`.
+pub struct MsTokens {
+    pub access: String,
+    pub refresh: Option<String>,
+}
+
+/// Pide un access token nuevo con el refresh guardado de la cuenta `id` (Microsoft lo rota en
+/// cada uso: se guarda el nuevo). Si la cuenta viene de antes de las cuentas múltiples, primero
+/// pasa la entrada vieja del Administrador de credenciales a la de `id`.
+pub async fn refresh_microsoft(client: &reqwest::Client, id: &str) -> Result<String> {
+    let refresh = match accounts::load_refresh(id)? {
+        Some(t) => t,
+        None => {
+            accounts::migrate_keyring(id)?;
+            accounts::load_refresh(id)?.ok_or_else(|| anyhow!("Iniciá sesión con tu cuenta de Microsoft"))?
+        }
+    };
     let tokens = ms_token(
         client,
         &[("client_id", CLIENT_ID), ("grant_type", "refresh_token"), ("refresh_token", &refresh), ("scope", SCOPE)],
@@ -261,7 +236,7 @@ pub async fn refresh_microsoft(client: &reqwest::Client) -> Result<String> {
     .await
     .context("La sesión de Microsoft venció: volvé a iniciar sesión")?;
     if let Some(r) = &tokens.refresh_token {
-        save_refresh(r)?;
+        accounts::save_refresh(id, r)?;
     }
     Ok(tokens.access_token)
 }

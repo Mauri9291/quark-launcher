@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::mc::{fabric, install, modrinth, shots, launch, logxml, paths, profiles, version};
+use crate::accounts;
 use crate::auth::{self, Account, AccountStatus};
 use crate::{AppState, Running};
 
@@ -535,39 +536,89 @@ fn auth_from(a: &Account, s: &auth::McSession) -> launch::Auth {
     }
 }
 
-/// Token de Minecraft listo para lanzar. `None` si no hay cuenta.
-/// Renueva con el refresh guardado si el token en memoria vence en menos de 10 minutos.
-async fn resolve_auth(state: &AppState) -> anyhow::Result<Option<launch::Auth>> {
-    let Some(acc) = auth::load_account(&state.paths.root) else { return Ok(None) };
-    let mut session = state.session.lock().await;
+/// Lista de cuentas para la UI.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsView {
+    pub active: Option<String>,
+    pub accounts: Vec<Account>,
+}
+
+fn view_of(f: &accounts::AccountsFile) -> AccountsView {
+    AccountsView { active: f.active.clone(), accounts: f.accounts.clone() }
+}
+
+/// Guarda una cuenta recién consultada (agrega o actualiza, la deja activa). Si cambió de id
+/// (XUID → UUID al aprobar Mojang), mueve su refresh, su carpeta y su sesión en memoria.
+async fn store_account(state: &AppState, acc: Account, refresh: Option<&str>, sess: Option<auth::McSession>) -> anyhow::Result<AccountsView> {
+    let root = &state.paths.root;
+    let mut f = accounts::load(root);
+    let id = accounts::final_id(&acc);
+    if let Some((old, new)) = accounts::upsert(&mut f, acc) {
+        accounts::rename_refresh(&old, &new)?;
+        accounts::rename_dir(root, &old, &new);
+        state.session.lock().await.remove(&old);
+    }
+    if let Some(r) = refresh {
+        accounts::save_refresh(&id, r)?;
+    }
+    accounts::save(root, &f)?;
+    let mut sessions = state.session.lock().await;
+    match sess {
+        Some(s) => {
+            sessions.insert(id, s);
+        }
+        None => {
+            sessions.remove(&id);
+        }
+    }
+    Ok(view_of(&f))
+}
+
+/// Cuenta y token de Minecraft vigente para `id`. Renueva con el refresh guardado si el token
+/// en memoria vence en menos de 10 minutos. Falla si la cuenta no puede jugar.
+pub(crate) async fn session_for(state: &AppState, id: &str) -> anyhow::Result<(Account, auth::McSession)> {
+    let f = accounts::load(&state.paths.root);
+    let acc = f.accounts.iter().find(|a| a.id == id).cloned().ok_or_else(|| anyhow::anyhow!("No existe esa cuenta"))?;
     if acc.status == AccountStatus::Ready {
-        if let Some(s) = session.as_ref() {
+        if let Some(s) = state.session.lock().await.get(id) {
             if s.expires_at > std::time::Instant::now() + std::time::Duration::from_secs(600) {
-                return Ok(Some(auth_from(&acc, s)));
+                return Ok((acc, s.clone()));
             }
         }
     }
-    let ms = auth::refresh_microsoft(&state.http).await?;
+    let ms = auth::refresh_microsoft(&state.http, id).await?;
     let (acc, sess) = auth::chain(&state.http, &ms, &|_| {}).await?;
-    auth::save_account(&state.paths.root, &acc)?;
-    match (acc.status.clone(), sess) {
+    let name = acc.gamertag.clone();
+    let status = acc.status.clone();
+    let new_id = accounts::final_id(&acc);
+    store_account(state, acc, None, sess.clone()).await?;
+    match (status, sess) {
         (AccountStatus::Ready, Some(s)) => {
-            let a = auth_from(&acc, &s);
-            *session = Some(s);
-            Ok(Some(a))
+            let acc = accounts::load(&state.paths.root).accounts.into_iter().find(|a| a.id == new_id).ok_or_else(|| anyhow::anyhow!("No existe esa cuenta"))?;
+            Ok((acc, s))
         }
-        (AccountStatus::NoGame, _) => anyhow::bail!("La cuenta {} no tiene Minecraft: Java Edition", acc.gamertag),
+        (AccountStatus::NoGame, _) => anyhow::bail!("La cuenta {name} no tiene Minecraft: Java Edition"),
         _ => Err(auth::MojangPending.into()),
     }
 }
 
-#[tauri::command]
-pub fn account_get(state: State<AppState>) -> Option<Account> {
-    auth::load_account(&state.paths.root)
+/// Token de Minecraft de la cuenta activa, listo para lanzar. `None` si no hay cuenta.
+async fn resolve_auth(state: &AppState) -> anyhow::Result<Option<launch::Auth>> {
+    let f = accounts::load(&state.paths.root);
+    let Some(id) = f.active.clone() else { return Ok(None) };
+    let (acc, s) = session_for(state, &id).await?;
+    Ok(Some(auth_from(&acc, &s)))
 }
 
 #[tauri::command]
-pub async fn account_login(app: AppHandle, state: State<'_, AppState>) -> Res<Account> {
+pub fn accounts_get(state: State<AppState>) -> AccountsView {
+    view_of(&accounts::load(&state.paths.root))
+}
+
+/// Login nuevo: agrega la cuenta (o la actualiza si ya estaba) y la deja activa.
+#[tauri::command]
+pub async fn account_login(app: AppHandle, state: State<'_, AppState>) -> Res<AccountsView> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     {
         let mut c = state.login_cancel.lock().unwrap();
@@ -582,10 +633,8 @@ pub async fn account_login(app: AppHandle, state: State<'_, AppState>) -> Res<Ac
     };
     let result = async {
         let ms = auth::login_microsoft(&state.http, rx, &on_step).await?;
-        let (acc, sess) = auth::chain(&state.http, &ms, &on_step).await?;
-        auth::save_account(&state.paths.root, &acc)?;
-        *state.session.lock().await = sess;
-        anyhow::Ok(acc)
+        let (acc, sess) = auth::chain(&state.http, &ms.access, &on_step).await?;
+        store_account(&state, acc, ms.refresh.as_deref(), sess).await
     }
     .await;
     state.login_cancel.lock().unwrap().take();
@@ -599,20 +648,50 @@ pub fn account_cancel(state: State<AppState>) {
     }
 }
 
-/// Vuelve a consultar Xbox y Minecraft con la sesión guardada (por ejemplo, para ver si Mojang ya aprobó).
+/// Pasa a jugar con otra cuenta. No afecta a un juego que ya está abierto.
 #[tauri::command]
-pub async fn account_refresh(state: State<'_, AppState>) -> Res<Account> {
-    let ms = auth::refresh_microsoft(&state.http).await.map_err(err)?;
-    let (acc, sess) = auth::chain(&state.http, &ms, &|_| {}).await.map_err(err)?;
-    auth::save_account(&state.paths.root, &acc).map_err(err)?;
-    *state.session.lock().await = sess;
-    Ok(acc)
+pub fn account_switch(state: State<AppState>, id: String) -> Res<AccountsView> {
+    let mut f = accounts::load(&state.paths.root);
+    if !f.accounts.iter().any(|a| a.id == id) {
+        return Err("No existe esa cuenta".into());
+    }
+    f.active = Some(id);
+    accounts::save(&state.paths.root, &f).map_err(err)?;
+    Ok(view_of(&f))
 }
 
+/// Vuelve a consultar Xbox y Minecraft con la sesión guardada (por ejemplo, para ver si Mojang ya aprobó).
 #[tauri::command]
-pub async fn account_logout(state: State<'_, AppState>) -> Res<()> {
-    *state.session.lock().await = None;
-    auth::logout(&state.paths.root).map_err(err)
+pub async fn account_refresh(state: State<'_, AppState>, id: String) -> Res<AccountsView> {
+    let root = &state.paths.root;
+    let prev = accounts::load(root).active;
+    let ms = auth::refresh_microsoft(&state.http, &id).await.map_err(err)?;
+    let (acc, sess) = auth::chain(&state.http, &ms, &|_| {}).await.map_err(err)?;
+    let mut view = store_account(&state, acc, None, sess).await.map_err(err)?;
+    // Consultar no cambia cuál es la activa.
+    if let Some(p) = prev.filter(|p| *p != id) {
+        let mut f = accounts::load(root);
+        if f.accounts.iter().any(|a| a.id == p) {
+            f.active = Some(p);
+            accounts::save(root, &f).map_err(err)?;
+            view = view_of(&f);
+        }
+    }
+    Ok(view)
+}
+
+/// Cierra la sesión de una cuenta: la saca de la lista y borra su refresh, su sesión en memoria
+/// y su carpeta (aspectos guardados).
+#[tauri::command]
+pub async fn account_logout(state: State<'_, AppState>, id: String) -> Res<AccountsView> {
+    let root = &state.paths.root;
+    state.session.lock().await.remove(&id);
+    accounts::delete_refresh(&id).map_err(err)?;
+    let mut f = accounts::load(root);
+    accounts::remove(&mut f, &id);
+    accounts::save(root, &f).map_err(err)?;
+    let _ = std::fs::remove_dir_all(accounts::dir(root, &id));
+    Ok(view_of(&f))
 }
 
 // ---------------------------------------------------------------------------

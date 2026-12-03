@@ -167,6 +167,8 @@ export interface AppInfo {
 export type AccountStatus = "ready" | "pending_mojang" | "no_game";
 
 export interface Account {
+  /** UUID de Minecraft, o XUID si todavía no tiene juego. */
+  id: string;
   gamertag: string;
   xuid: string;
   status: AccountStatus;
@@ -174,6 +176,11 @@ export interface Account {
   mcName: string | null;
   skinUrl: string | null;
   updatedAt: number;
+}
+
+export interface AccountsView {
+  active: string | null;
+  accounts: Account[];
 }
 
 export type AuthStepName = "browser" | "microsoft" | "xbox" | "minecraft" | "profile";
@@ -298,11 +305,12 @@ export const api = {
   getLogs: async (id: string) => (await b).invoke<string[]>("get_logs", { id }),
   runningProfiles: async () => (await b).invoke<GameState[]>("running_profiles"),
   openGameDir: async (id: string) => (await b).invoke<void>("open_game_dir", { id }),
-  accountGet: async () => (await b).invoke<Account | null>("account_get"),
-  accountLogin: async () => (await b).invoke<Account>("account_login"),
+  accountsGet: async () => (await b).invoke<AccountsView>("accounts_get"),
+  accountLogin: async () => (await b).invoke<AccountsView>("account_login"),
   accountCancel: async () => (await b).invoke<void>("account_cancel"),
-  accountRefresh: async () => (await b).invoke<Account>("account_refresh"),
-  accountLogout: async () => (await b).invoke<void>("account_logout"),
+  accountSwitch: async (id: string) => (await b).invoke<AccountsView>("account_switch", { id }),
+  accountRefresh: async (id: string) => (await b).invoke<AccountsView>("account_refresh", { id }),
+  accountLogout: async (id: string) => (await b).invoke<AccountsView>("account_logout", { id }),
   modrinthSearch: async (profileId: string, query: string, kind: ContentKind, offset = 0) =>
     (await b).invoke<SearchPage>("modrinth_search", { profileId, query, kind, offset }),
   modrinthInstall: async (profileId: string, projectId: string) =>

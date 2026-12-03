@@ -1,6 +1,6 @@
 // Estado de la app (Svelte 5 runes): perfiles, juego en curso, descargas y registros.
 
-import { api, type Account, type AuthStep, type AuthStepName, type AppInfo, type ContentKind, type GameState, type Manifest, type Profile, type Progress } from "./api";
+import { api, type Account, type AccountsView, type AuthStep, type AuthStepName, type AppInfo, type ContentKind, type GameState, type Manifest, type Profile, type Progress } from "./api";
 import { accentFromHex, applyAccent, BRAND } from "./accent";
 
 export type View = { name: "library" } | { name: "profile"; id: string } | { name: "account" } | { name: "explore"; profileId?: string; kind?: ContentKind };
@@ -24,7 +24,11 @@ class Store {
   /** Aviso flotante (.h-banner) */
   banner = $state<{ kind: "warn" | "danger"; text: string; action?: { label: string; run: () => void | Promise<void> } } | null>(null);
   newProfileOpen = $state(false);
-  account = $state<Account | null>(null);
+  accounts = $state<AccountsView>({ active: null, accounts: [] });
+  /** La cuenta activa (la que juega). */
+  get account(): Account | null {
+    return this.accounts.accounts.find((a) => a.id === this.accounts.active) ?? null;
+  }
   /** Login en curso: luces de cada paso. null = cerrado. */
   login = $state<{ steps: Partial<Record<AuthStepName, AuthStep["state"]>>; error: string | null; busy: boolean } | null>(null);
   /** Perfil elegido en la biblioteca (null = el último jugado). */
@@ -59,7 +63,7 @@ class Store {
   async init() {
     this.info = await api.appInfo();
     await this.refresh();
-    this.account = await api.accountGet();
+    this.accounts = await api.accountsGet();
     for (const r of await api.runningProfiles()) this.tasks[r.id] = { state: "running", startedMs: r.startedMs };
 
     api.on<GameState>("game-state", (s) => {
@@ -138,7 +142,7 @@ class Store {
   async startLogin() {
     this.login = { steps: {}, error: null, busy: true };
     try {
-      this.account = await api.accountLogin();
+      this.accounts = await api.accountLogin();
       if (this.login) this.login.busy = false;
     } catch (e) {
       if (this.login) {
@@ -153,17 +157,30 @@ class Store {
     this.login = null;
   }
 
-  async refreshAccount() {
+  async refreshAccount(id = this.accounts.active) {
+    if (!id) return;
     try {
-      this.account = await api.accountRefresh();
+      this.accounts = await api.accountRefresh(id);
     } catch (e) {
       this.banner = { kind: "warn", text: String(e) };
     }
   }
 
-  async logout() {
-    await api.accountLogout();
-    this.account = null;
+  async switchAccount(id: string) {
+    try {
+      this.accounts = await api.accountSwitch(id);
+    } catch (e) {
+      this.banner = { kind: "warn", text: String(e) };
+    }
+  }
+
+  async logout(id = this.accounts.active) {
+    if (!id) return;
+    try {
+      this.accounts = await api.accountLogout(id);
+    } catch (e) {
+      this.banner = { kind: "danger", text: String(e) };
+    }
   }
 
   open(id: string) {

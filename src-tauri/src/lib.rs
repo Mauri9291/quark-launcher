@@ -24,7 +24,7 @@ pub struct AppState {
     pub logs: Mutex<HashMap<String, VecDeque<String>>>,
     pub manifest: tokio::sync::Mutex<Option<(std::time::Instant, mc::version::Manifest)>>,
     /// Token de Minecraft vigente (solo en memoria).
-    pub session: tokio::sync::Mutex<Option<auth::McSession>>,
+    pub session: tokio::sync::Mutex<HashMap<String, auth::McSession>>,
     /// Para cancelar un login en curso.
     pub login_cancel: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub modrinth: reqwest::Client,
@@ -126,7 +126,7 @@ pub fn run() {
                 running: Mutex::new(HashMap::new()),
                 logs: Mutex::new(HashMap::new()),
                 manifest: tokio::sync::Mutex::new(None),
-                session: tokio::sync::Mutex::new(None),
+                session: tokio::sync::Mutex::new(HashMap::new()),
                 login_cancel: Mutex::new(None),
                 modrinth: mc::modrinth::client(),
                 modrinth_cache: tokio::sync::Mutex::new(Default::default()),
@@ -151,7 +151,8 @@ pub fn run() {
             commands::get_logs,
             commands::running_profiles,
             commands::open_game_dir,
-            commands::account_get,
+            commands::accounts_get,
+            commands::account_switch,
             commands::account_login,
             commands::account_cancel,
             commands::account_refresh,

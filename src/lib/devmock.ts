@@ -74,7 +74,10 @@ const packHit = ([slug, title, author, downloads, loaders, mc, hue]: (typeof PAC
   iconUrl: svgImg(hue, 96, 96), downloads, loaders: [...loaders], mcVersions: [...mc], supported: loaders.includes("fabric" as never),
 });
 
-let account: Account | null = null;
+// `?cuentas=0` arranca sin cuentas (primera vez).
+const startEmpty = typeof location !== "undefined" && new URLSearchParams(location.search).get("cuentas") === "0";
+const MAURI: Account = { id: "4f3c9d0e", gamertag: "Mauri9291", xuid: "2535400000000001", status: "ready", mcUuid: "4f3c9d0e", mcName: "Mauri9291", skinUrl: null, updatedAt: Date.now() };
+let accounts: { active: string | null; accounts: Account[] } = startEmpty ? { active: null, accounts: [] } : { active: MAURI.id, accounts: [MAURI] };
 let loginAbort: (() => void) | null = null;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function fakeLogin(): Promise<Account> {
@@ -93,8 +96,10 @@ async function fakeLogin(): Promise<Account> {
   step("minecraft", "active");
   await wait(500);
   step("minecraft", "waiting");
-  account = { gamertag: "Mauri PC", xuid: "2535400000000000", status: "pending_mojang", mcUuid: null, mcName: null, skinUrl: null, updatedAt: Date.now() };
-  return account;
+  const n = accounts.accounts.length;
+  const acc: Account = n === 0 ? { ...MAURI, updatedAt: Date.now() } : { id: `25354${n}`, gamertag: `Cuenta ${n + 1}`, xuid: `25354${n}`, status: "pending_mojang", mcUuid: null, mcName: null, skinUrl: null, updatedAt: Date.now() };
+  accounts = { active: acc.id, accounts: [...accounts.accounts.filter((a) => a.id !== acc.id), acc] };
+  return acc;
 }
 const logs = new Map<string, string[]>();
 const running = new Map<string, number>();
@@ -380,20 +385,25 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return Array.from({ length: 8 }, (_, i) => ({ name: `2026-11-${String(28 - i).padStart(2, "0")}_21.1${i}.04.png`, taken: Date.now() - i * 86400000 })) as T;
     case "open_screenshots_dir":
       return undefined as T;
-    case "account_get":
-      return account as T;
+    case "accounts_get":
+      return structuredClone(accounts) as T;
     case "account_login":
-      return (await fakeLogin()) as T;
+      await fakeLogin();
+      return structuredClone(accounts) as T;
+    case "account_switch":
+      accounts = { ...accounts, active: String(args.id) };
+      return structuredClone(accounts) as T;
     case "account_cancel":
       loginAbort?.();
       return undefined as T;
     case "account_refresh":
-      if (!account) throw "Iniciá sesión con tu cuenta de Microsoft";
-      account = { ...account, updatedAt: Date.now() };
-      return account as T;
-    case "account_logout":
-      account = null;
-      return undefined as T;
+      accounts = { ...accounts, accounts: accounts.accounts.map((a) => (a.id === args.id ? { ...a, updatedAt: Date.now() } : a)) };
+      return structuredClone(accounts) as T;
+    case "account_logout": {
+      const rest = accounts.accounts.filter((a) => a.id !== args.id);
+      accounts = { active: accounts.active === args.id ? rest[0]?.id ?? null : accounts.active, accounts: rest };
+      return structuredClone(accounts) as T;
+    }
   }
   throw `devmock: comando desconocido ${cmd}`;
 }
