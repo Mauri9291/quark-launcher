@@ -162,7 +162,7 @@
               <span class="lbl">{t("Cerrar", "Close")}</span>
             {:else}
               <button class="h-primary" title={t("Jugar", "Play")} aria-label={t("Jugar", "Play")} disabled={busy(hero)} onclick={() => store.play(hero.id)}><Icon name="play" size={26} /></button>
-              <span class="lbl">{busy(hero) ? "Preparando" : "Jugar"}</span>
+              <span class="lbl">{busy(hero) ? t("Preparando", "Preparing") : t("Jugar", "Play")}</span>
             {/if}
           </div>
         </div>

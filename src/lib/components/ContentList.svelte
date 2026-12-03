@@ -24,7 +24,7 @@
   };
   const count = (k: ContentKind) => items.filter((i) => i.kind === k).length;
   const pendingOf = (k: ContentKind) => (updates ? items.filter((i) => i.kind === k && updates![i.projectId] && !updates![i.projectId].blocked).length : 0);
-  const CHANNEL: Record<string, string> = { beta: "Beta", alpha: "Alfa" };
+  const CHANNEL: Record<string, string> = { beta: "Beta", get alpha() { return t("Alfa", "Alpha"); } };
 
   let items = $state<ContentItem[]>([]);
   let updates = $state<Record<string, ContentUpdate> | null>(null);

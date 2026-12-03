@@ -55,7 +55,7 @@
   }
 
   const sel = $derived(view?.aspects.find((a) => a.id === selected) ?? null);
-  const ANIMS: [Anim, string][] = [["idle", "Quieto"], ["walk", "Caminar"], ["run", "Correr"], ["spin", "Girar"]];
+  const ANIMS: [Anim, string][] = $derived([["idle", t("Quieto", "Idle")], ["walk", t("Caminar", "Walk")], ["run", t("Correr", "Run")], ["spin", t("Girar", "Spin")]]);
   const useBlocked = $derived(
     !acc || !view || !sel
       ? t("Elegí un aspecto.", "Pick an aspect.")
