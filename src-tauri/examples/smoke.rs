@@ -1,10 +1,11 @@
 //! Prueba de punta a punta (solo desarrollo): instala una versión en la carpeta real de datos
 //! de Quark, la lanza sin cuenta y la cierra al ver que cargó el render.
-//! Uso: cargo run --example smoke -- <versión> [fabric [proyecto-de-modrinth ...]]
+//! Uso: cargo run --example smoke -- <versión> [fabric|neoforge [proyecto-de-modrinth ...]]
 //! Ej.:  cargo run --example smoke -- 1.21.10 fabric sodium modmenu
+//!       cargo run --example smoke -- 1.21.1 neoforge
 
 use std::sync::Arc;
-use quark_lib::mc::{fabric, install, launch, logxml::LogXml, modrinth, paths::Paths, profiles};
+use quark_lib::mc::{fabric, install, neoforge, launch, logxml::LogXml, modrinth, paths::Paths, profiles};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 #[tokio::main]
@@ -16,7 +17,11 @@ async fn main() -> anyhow::Result<()> {
 
     let args: Vec<String> = std::env::args().skip(2).collect();
     let loader = args.first().cloned().unwrap_or_else(|| "vanilla".into());
-    let lv = if loader == "fabric" { Some(fabric::latest_loader(&client, &version).await?) } else { None };
+    let lv = match loader.as_str() {
+        "fabric" => Some(fabric::latest_loader(&client, &version).await?),
+        "neoforge" => Some(neoforge::latest(&client, &version).await?),
+        _ => None,
+    };
     let mut p = profiles::create(&paths, &format!("smoke {version} {loader}"), &version, &loader, lv.clone())?;
     // QUARK_JAVA=temurin:21 | zulu | path:C:\...\java.exe   ·   QUARK_PRESET=optimized
     if let Ok(j) = std::env::var("QUARK_JAVA") {
@@ -61,7 +66,7 @@ async fn main() -> anyhow::Result<()> {
     let mut xml = LogXml::default();
     'outer: loop {
         tokio::select! {
-            l = out.next_line() => match l? { Some(raw) => for l in xml.push(&raw) { println!("OUT {l}"); if l.contains("Backend library") || l.contains("Sound engine started") { ok = true; } if l.contains("Loading") && l.contains("mods") { eprintln!("{l}"); } if l.contains("Sound engine started") { break 'outer; } } None => break 'outer },
+            l = out.next_line() => match l? { Some(raw) => for l in xml.push(&raw) { println!("OUT {l}"); if l.contains("Backend library") || l.contains("Sound engine started") { ok = true; } if (l.contains("Loading") && l.contains("mods")) || l.contains("ModLauncher") || l.contains("NeoForge") && l.contains("mod") { eprintln!("{l}"); } if l.contains("Sound engine started") { break 'outer; } } None => break 'outer },
             l = err.next_line() => if let Some(l) = l? { println!("ERR {l}"); },
             _ = &mut deadline => { eprintln!("Tiempo agotado"); break; }
             s = child.wait() => { eprintln!("El juego terminó solo: {s:?}"); break; }

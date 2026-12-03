@@ -64,7 +64,7 @@
   const blockedBy = $derived.by(() => {
     if (summary) return summary.supported ? null : loaderName(summary.loader);
     const ls = version?.loaders ?? [];
-    if (!ls.length || ls.includes("fabric")) return null;
+    if (!ls.length || ls.includes("fabric") || ls.includes("neoforge")) return null;
     return loaderName(ls[0]);
   });
   const title = $derived(detail?.title ?? file?.summary.name ?? file?.name ?? "");

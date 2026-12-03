@@ -138,6 +138,7 @@ pub fn run() {
             commands::list_versions,
             commands::list_profiles,
             commands::create_profile,
+            commands::loader_mc_versions,
             commands::update_profile,
             commands::delete_profile,
             commands::list_mc_icons,

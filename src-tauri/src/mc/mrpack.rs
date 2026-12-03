@@ -48,7 +48,7 @@ pub struct PackDeps {
 
 impl PackDeps {
     pub fn supported(&self) -> bool {
-        matches!(self.loader.as_str(), "vanilla" | "fabric")
+        matches!(self.loader.as_str(), "vanilla" | "fabric" | "neoforge")
     }
 }
 
@@ -191,7 +191,6 @@ pub fn create_profile(paths: &Paths, index: &PackIndex, title: Option<String>, p
     if !index.deps.supported() {
         let name = match index.deps.loader.as_str() {
             "forge" => "Forge",
-            "neoforge" => "NeoForge",
             "quilt" => "Quilt",
             other => other,
         };
@@ -350,12 +349,16 @@ mod tests {
 
     #[test]
     fn forge_no_soportado() {
-        for (k, name) in [("forge", "forge"), ("neoforge", "neoforge"), ("quilt-loader", "quilt")] {
+        for (k, name) in [("forge", "forge"), ("quilt-loader", "quilt")] {
             let b = pack(index(vec![], serde_json::json!({"minecraft":"1.20.1", k: "47.0"})), &[]);
             let i = read_index(&b).unwrap();
             assert_eq!(i.deps.loader, name);
             assert!(!i.deps.supported());
         }
+        let b = pack(index(vec![], serde_json::json!({"minecraft":"1.21.1", "neoforge": "21.1.77"})), &[]);
+        let i = read_index(&b).unwrap();
+        assert_eq!((i.deps.loader.as_str(), i.deps.loader_version.as_deref()), ("neoforge", Some("21.1.77")));
+        assert!(i.deps.supported());
     }
 
     #[test]

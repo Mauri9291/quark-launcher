@@ -1,5 +1,6 @@
 //! Manifest de versiones de Mojang, JSON de cada versión y reglas de librerías y argumentos.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
@@ -96,14 +97,19 @@ pub fn rules_allow(rules: Option<&Value>) -> bool {
 
 /// `grupo:artefacto:versión[:clasificador]` → `grupo/artefacto/versión/artefacto-versión[-clasificador].jar`
 pub fn maven_path(name: &str) -> Option<String> {
-    let mut parts = name.split(':');
+    // `grupo:artefacto:versión[:clasificador][@extensión]` (NeoForge usa `@zip`, `@txt`).
+    let (coord, ext) = match name.split_once('@') {
+        Some((c, e)) => (c, e),
+        None => (name, "jar"),
+    };
+    let mut parts = coord.split(':');
     let group = parts.next()?;
     let artifact = parts.next()?;
     let version = parts.next()?;
     let classifier = parts.next();
     let file = match classifier {
-        Some(c) => format!("{artifact}-{version}-{c}.jar"),
-        None => format!("{artifact}-{version}.jar"),
+        Some(c) => format!("{artifact}-{version}-{c}.{ext}"),
+        None => format!("{artifact}-{version}.{ext}"),
     };
     Some(format!("{}/{artifact}/{version}/{file}", group.replace('.', "/")))
 }
@@ -151,7 +157,14 @@ pub fn plan_libraries(version: &Value, libs: &Path) -> LibraryPlan {
         let is_native_artifact = name.contains(":natives-windows") && !name.contains("arm64") && !name.contains("x86");
 
         if let Some(artifact) = lib.get("downloads").and_then(|d| d.get("artifact")) {
-            if let Some(job) = job_from_artifact(artifact, libs) {
+            // Sin URL: la genera el instalador del cargador (NeoForge). Va al classpath igual.
+            if artifact["url"].as_str() == Some("") {
+                if let Some(path) = artifact["path"].as_str().map(|p| libs.join(p)) {
+                    if !plan.classpath.contains(&path) {
+                        plan.classpath.push(path);
+                    }
+                }
+            } else if let Some(job) = job_from_artifact(artifact, libs) {
                 let path = job.path.clone();
                 plan.jobs.push(job);
                 if is_native_artifact {
@@ -244,4 +257,44 @@ pub async fn plan_assets(client: &reqwest::Client, version: &Value, assets: &Pat
         None
     };
     Ok(AssetPlan { jobs, index_id: id, virtual_copy: kind.map(|k| (k, names)) })
+}
+
+// ---------------------------------------------------------------------------
+// Cargadores
+// ---------------------------------------------------------------------------
+
+/// `grupo:artefacto` de una librería (sin versión), para no cargar dos versiones de lo mismo.
+fn lib_key(lib: &Value) -> Option<String> {
+    let name = lib["name"].as_str()?;
+    let mut p = name.split(':');
+    let (g, a) = (p.next()?, p.next()?);
+    let classifier = p.nth(1).unwrap_or("");
+    Some(format!("{g}:{a}:{classifier}"))
+}
+
+/// Vanilla + cargador (Fabric, NeoForge) en un solo JSON: las librerías del cargador ganan sobre
+/// las de Vanilla, se cambia la clase principal y se suman los argumentos.
+pub fn merge_loader(mut vanilla: Value, fabric: &Value) -> Value {
+    let fabric_libs = fabric["libraries"].as_array().cloned().unwrap_or_default();
+    let keys: HashSet<String> = fabric_libs.iter().filter_map(lib_key).collect();
+    let mut libs = fabric_libs;
+    if let Some(v) = vanilla["libraries"].as_array() {
+        libs.extend(v.iter().filter(|l| lib_key(l).map(|k| !keys.contains(&k)).unwrap_or(true)).cloned());
+    }
+    vanilla["libraries"] = Value::Array(libs);
+
+    if let Some(main) = fabric["mainClass"].as_str() {
+        vanilla["mainClass"] = Value::String(main.into());
+    }
+    for kind in ["jvm", "game"] {
+        if let Some(extra) = fabric["arguments"][kind].as_array() {
+            let mut list = vanilla["arguments"][kind].as_array().cloned().unwrap_or_default();
+            list.extend(extra.iter().cloned());
+            if vanilla.get("arguments").is_none() {
+                vanilla["arguments"] = serde_json::json!({});
+            }
+            vanilla["arguments"][kind] = Value::Array(list);
+        }
+    }
+    vanilla
 }

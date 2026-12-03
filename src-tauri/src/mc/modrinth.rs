@@ -43,14 +43,14 @@ fn loaders_for(kind: &str, profile: &Profile) -> Result<Vec<String>> {
     match kind {
         "mod" => {
             if profile.loader == "vanilla" {
-                bail!("Los mods necesitan un perfil con Fabric");
+                bail!("Los mods necesitan un perfil con Fabric o NeoForge");
             }
             Ok(vec![profile.loader.clone()])
         }
         "resourcepack" => Ok(vec!["minecraft".into()]),
         "shader" => {
             if profile.loader == "vanilla" {
-                bail!("Los shaders necesitan un perfil con Fabric (y el mod Iris)");
+                bail!("Los shaders necesitan un perfil con Fabric o NeoForge (y el mod Iris)");
             }
             Ok(vec!["iris".into(), "optifine".into(), "canvas".into()])
         }
@@ -340,6 +340,7 @@ async fn fetch_cached(client: &reqwest::Client, paths: &Paths, version: &Value) 
 fn installed_metas(paths: &Paths, profile_id: &str, skip: Option<&str>) -> Vec<ModMeta> {
     let mut out: Vec<ModMeta> = profiles::get(paths, profile_id)
         .ok()
+        .filter(|p| p.loader == "fabric")
         .and_then(|p| p.loader_version)
         .map(|lv| vec![fabricmeta::loader_meta(&lv)])
         .unwrap_or_default();

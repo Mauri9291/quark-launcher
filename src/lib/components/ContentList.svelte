@@ -2,7 +2,7 @@
   // Contenido de un perfil: activar, quitar, elegir versión y buscar/aplicar actualizaciones.
   import Icon from "./Icon.svelte";
   import { api, IRIS_ID, irisState, modIconUrl, type ContentItem, type ContentKind, type ContentUpdate, type Profile, type VersionOpt } from "$lib/api";
-  import { store } from "$lib/store.svelte";
+  import { loaderLabel, store } from "$lib/store.svelte";
 
   // `kind` = pestaña abierta (Mods · Resource packs · Shaders); ProfileView la usa para que
   // "Agregar contenido" abra Explorar en el mismo tipo.
@@ -280,7 +280,7 @@
 {#if ofKind.length === 0}
   {#if note}<p class="note">{note}</p>{/if}
   <p class="sub">
-    {p.loader === "vanilla" ? "Este perfil es Vanilla: se le pueden agregar resource packs. Para mods y shaders, creá un perfil con Fabric." : EMPTY[kind]}
+    {p.loader === "vanilla" ? "Este perfil es Vanilla: se le pueden agregar resource packs. Para mods y shaders, creá un perfil con Fabric o NeoForge." : EMPTY[kind]}
   </p>
 {:else}
   <!-- Con la comprobación automática, "todo al día" lo dice el "Revisado hace…" de arriba. -->
@@ -357,7 +357,7 @@
                       {#if v.id === it.versionId}<Icon name="check" size={13} />{:else}<span></span>{/if}
                     </button>
                   {:else}
-                    <p class="sub pad">{showAll ? "Modrinth no tiene versiones para Fabric." : `No hay otras versiones para ${p.mcVersion}.`}</p>
+                    <p class="sub pad">{showAll ? `Modrinth no tiene versiones para ${loaderLabel(p)}.` : `No hay otras versiones para ${p.mcVersion}.`}</p>
                   {/each}
                 {/if}
               </div>

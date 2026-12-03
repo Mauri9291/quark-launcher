@@ -5,8 +5,14 @@
 
   let { p, compact = false }: { p: Profile; compact?: boolean } = $props();
   const t = $derived(store.task(p.id));
-  const pct = $derived(t.progress && t.progress.bytes_total > 0 ? Math.floor((t.progress.bytes_done / t.progress.bytes_total) * 100) : 0);
-  const stageLabel = $derived(t.stage === "extract" ? "PREPARANDO" : t.stage === "meta" || !t.progress ? "CONSULTANDO" : "DESCARGANDO");
+  // En "loader" (processors de NeoForge) el progreso va por pasos, no por bytes.
+  const isLoader = $derived(t.stage === "loader");
+  const pct = $derived(
+    !t.progress ? 0
+    : isLoader ? (t.progress.files_total > 0 ? Math.floor((Math.max(0, t.progress.files_done - 1) / t.progress.files_total) * 100) : 0)
+    : t.progress.bytes_total > 0 ? Math.floor((t.progress.bytes_done / t.progress.bytes_total) * 100) : 0,
+  );
+  const stageLabel = $derived(isLoader ? `INSTALANDO ${p.loader.toUpperCase()}` : t.stage === "extract" ? "PREPARANDO" : t.stage === "meta" || !t.progress ? "CONSULTANDO" : "DESCARGANDO");
 </script>
 
 <div class="h-readout">
@@ -15,7 +21,10 @@
     {#if !compact}<span>RAM={(p.ramMb / 1024).toFixed(0)} GB</span><span class="dim">{p.loader.toUpperCase()}</span>{/if}
   {:else if t.state === "installing"}
     <span>{stageLabel} <span class="hot">● {pct}%</span></span>
-    {#if !compact && t.progress}
+    {#if !compact && t.progress && isLoader}
+      <span>PASO {t.progress.files_done}/{t.progress.files_total}</span>
+      <span class="dim">PARCHEANDO MINECRAFT</span>
+    {:else if !compact && t.progress}
       <span>{t.progress.files_done}/{t.progress.files_total} ARCHIVOS</span>
       <span class="dim">{mb(t.progress.bytes_done)}/{mb(t.progress.bytes_total)} MB · SHA-1</span>
     {/if}

@@ -10,7 +10,7 @@ use super::modrinth::{API, Cache, author_of, cached, enc, get_json, primary_file
 use super::mrpack::{self, PackIndex};
 use super::paths::Paths;
 
-const UNSUPPORTED_LOADERS: &[&str] = &["forge", "neoforge", "quilt"];
+const UNSUPPORTED_LOADERS: &[&str] = &["forge", "quilt"];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,7 +97,7 @@ fn is_loader(c: &str) -> bool {
     matches!(c, "fabric" | "forge" | "neoforge" | "quilt")
 }
 fn loaders_supported(loaders: &[String]) -> bool {
-    loaders.iter().any(|l| l == "fabric") || !loaders.iter().any(|l| UNSUPPORTED_LOADERS.contains(&l.as_str()))
+    loaders.iter().any(|l| l == "fabric" || l == "neoforge") || !loaders.iter().any(|l| UNSUPPORTED_LOADERS.contains(&l.as_str()))
 }
 /// Versiones de Minecraft "normales" (sin snapshots tipo 24w10a).
 fn is_release(v: &str) -> bool {

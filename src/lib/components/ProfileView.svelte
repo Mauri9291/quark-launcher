@@ -231,7 +231,7 @@
         <div class="h-settings-section">
           <h3>Juego</h3>
           <div class="h-settings-row">
-            <div><div class="rt">Versión</div><div class="sub">Quilt, Forge y NeoForge llegan después.</div></div>
+            <div><div class="rt">Versión</div><div class="sub">Quilt y Forge llegan después.</div></div>
             <span class="src">{p.mcVersion} · {loaderLabel(p)}{p.loaderVersion ? ` ${p.loaderVersion}` : ""}</span>
           </div>
           <div class="h-settings-row">

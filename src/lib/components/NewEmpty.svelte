@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import { api } from "$lib/api";
-  import { store } from "$lib/store.svelte";
+  import { LOADER_NAMES, store } from "$lib/store.svelte";
 
   // Perfil vacío: el formulario de siempre (nombre, versión, cargador).
   let { onback, onclose }: { onback: () => void; onclose: () => void } = $props();
@@ -10,7 +10,11 @@
   let nameTouched = $state(false);
   let version = $state("");
   let kind = $state<"release" | "snapshot" | "old">("release");
-  let loader = $state<"vanilla" | "fabric">("vanilla");
+  let loader = $state<"vanilla" | "fabric" | "neoforge">("vanilla");
+  // Versiones de Minecraft que tiene el cargador elegido (null = todas).
+  let supported = $state<Set<string> | null>(null);
+  let supportedFor = $state("vanilla");
+  let supportedError = $state<string | null>(null);
   let menuOpen = $state(false);
   let filter = $state("");
   let saving = $state(false);
@@ -22,13 +26,39 @@
     });
   });
   $effect(() => {
-    if (!nameTouched && version) name = `${loader === "fabric" ? "Fabric" : "Vanilla"} ${version}`;
+    if (!nameTouched && version) name = `${LOADER_NAMES[loader]} ${version}`;
   });
+
+  $effect(() => {
+    const l = loader;
+    supportedError = null;
+    if (l === "vanilla" || l === "fabric") {
+      supported = null;
+      supportedFor = l;
+      return;
+    }
+    api.loaderMcVersions(l)
+      .then((list) => {
+        if (loader !== l) return;
+        supported = list ? new Set(list) : null;
+        supportedFor = l;
+        // Si la versión elegida no tiene el cargador, se pasa a la más nueva que sí.
+        if (supported && !supported.has(version)) {
+          const first = (store.manifest?.versions ?? []).find((v) => supported!.has(v.id));
+          if (first) version = first.id;
+        }
+      })
+      .catch((e) => {
+        if (loader === l) supportedError = String(e);
+      });
+  });
+  const loadingSupported = $derived(supportedFor !== loader && !supportedError);
+  const versionOk = $derived(!supported || supported.has(version));
 
   const versions = $derived(
     (store.manifest?.versions ?? []).filter((v) => {
       const k = v.kind === "release" ? "release" : v.kind === "snapshot" ? "snapshot" : "old";
-      return k === kind && (!filter.trim() || v.id.includes(filter.trim()));
+      return k === kind && (!supported || supported.has(v.id)) && (!filter.trim() || v.id.includes(filter.trim()));
     }),
   );
 
@@ -63,7 +93,7 @@
 <div class="m-head">
   <div class="head-l">
     <button class="h-ghost-icon" aria-label="Volver" title="Volver" onclick={onback}><Icon name="back" size={15} /></button>
-    <div><span class="h-tag">PERFIL VACÍO</span><h2 id="np-title">{loader === "fabric" ? "Fabric" : "Vanilla"}</h2></div>
+    <div><span class="h-tag">PERFIL VACÍO</span><h2 id="np-title">{LOADER_NAMES[loader]}</h2></div>
   </div>
   <button class="h-ghost-icon" aria-label="Cerrar" onclick={close}><Icon name="close" size={14} /></button>
 </div>
@@ -105,7 +135,7 @@
               {#if v.id === version}<Icon name="check" size={14} />{/if}
             </button>
           {:else}
-            <p class="sub pad">Sin versiones que coincidan.</p>
+            <p class="sub pad">{supported ? `${LOADER_NAMES[loader]} no tiene versiones que coincidan.` : "Sin versiones que coincidan."}</p>
           {/each}
         </div>
       </div>
@@ -120,19 +150,27 @@
     <button class="h-segment-btn" class:active={loader === "fabric"} onclick={() => (loader = "fabric")}>Fabric</button>
     <button class="h-segment-btn" disabled title="Próximamente">Quilt</button>
     <button class="h-segment-btn" disabled title="Próximamente">Forge</button>
-    <button class="h-segment-btn" disabled title="Próximamente">NeoForge</button>
+    <button class="h-segment-btn" class:active={loader === "neoforge"} onclick={() => (loader = "neoforge")}>NeoForge</button>
   </div>
 </div>
 
 {#if loader === "fabric"}
   <p class="sub hint">Se usa la última versión estable de Fabric para {version || "esa versión"}. Los mods se agregan después desde Explorar.</p>
+{:else if loader === "neoforge"}
+  {#if supportedError}
+    <p class="err">No se pudo leer la lista de versiones de NeoForge.</p>
+  {:else if loadingSupported}
+    <p class="sub hint">Buscando qué versiones tienen NeoForge…</p>
+  {:else}
+    <p class="sub hint">Se usa la última versión estable de NeoForge para {version || "esa versión"} (desde 1.20.2). La primera vez que se juega, Quark parchea Minecraft: tarda un poco más. Los mods se agregan después desde Explorar.</p>
+  {/if}
 {/if}
 
 {#if error}<p class="err">{error}</p>{/if}
 
 <div class="m-actions">
   <button class="btn-txt" onclick={close}>Cancelar</button>
-  <button class="h-primary wide" disabled={!version || !name.trim() || saving} onclick={create}>{saving ? "Creando…" : "Crear perfil"}</button>
+  <button class="h-primary wide" disabled={!version || !name.trim() || saving || loadingSupported || !!supportedError || !versionOk} onclick={create}>{saving ? "Creando…" : "Crear perfil"}</button>
 </div>
 
 <style>

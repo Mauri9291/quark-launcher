@@ -27,7 +27,7 @@
         <button class="path" onclick={() => (step = "empty")}>
           <span class="p-ico empty"><Icon name="cube" size={22} /></span>
           <span class="p-title">Perfil vacío</span>
-          <span class="sub">Vanilla o Fabric (Forge más adelante). Los mods los agregás vos desde Explorar.</span>
+          <span class="sub">Vanilla, Fabric o NeoForge. Los mods los agregás vos desde Explorar.</span>
         </button>
         <button class="path" onclick={() => (step = "pack")}>
           <span class="p-ico pack"><Icon name="grid" size={22} /></span>

@@ -75,12 +75,26 @@ pub fn list_profiles(state: State<AppState>) -> Vec<profiles::Profile> {
     profiles::list(&state.paths)
 }
 
+/// Versiones de Minecraft que tiene un cargador (para filtrar la lista al crear un perfil).
+/// `None` = todas (Vanilla y Fabric no filtran).
+#[tauri::command]
+pub async fn loader_mc_versions(state: State<'_, AppState>, loader: String) -> Res<Option<Vec<String>>> {
+    match loader.as_str() {
+        "neoforge" => {
+            let all = crate::mc::neoforge::all_versions(&state.http).await.map_err(err)?;
+            Ok(Some(crate::mc::neoforge::mc_versions(&all)))
+        }
+        _ => Ok(None),
+    }
+}
+
 #[tauri::command]
 pub async fn create_profile(state: State<'_, AppState>, name: String, mc_version: String, loader: Option<String>) -> Res<profiles::Profile> {
     let loader = loader.unwrap_or_else(|| "vanilla".into());
     let loader_version = match loader.as_str() {
         "vanilla" => None,
         "fabric" => Some(fabric::latest_loader(&state.http, &mc_version).await.map_err(err)?),
+        "neoforge" => Some(crate::mc::neoforge::latest(&state.http, &mc_version).await.map_err(err)?),
         other => return Err(format!("El cargador «{other}» todavía no está disponible")),
     };
     profiles::create(&state.paths, &name, &mc_version, &loader, loader_version).map_err(err)

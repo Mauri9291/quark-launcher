@@ -182,7 +182,7 @@
       <p class="sub">Creá un perfil primero para instalarle contenido.</p>
     {:else if needsLoader}
       <div class="empty">
-        <p class="sub">{target.name} es Vanilla: {kind === "mod" ? "los mods" : "los shaders"} necesitan un perfil con Fabric. Elegí otro perfil arriba o creá uno nuevo con Fabric.</p>
+        <p class="sub">{target.name} es Vanilla: {kind === "mod" ? "los mods" : "los shaders"} necesitan un perfil con Fabric o NeoForge. Elegí otro perfil arriba o creá uno nuevo.</p>
         <button class="btn-txt" onclick={() => (store.newProfileOpen = true)}><Icon name="plus" size={13} stroke={2} />Nuevo perfil</button>
       </div>
     {:else if error}

@@ -144,7 +144,7 @@ export interface Progress {
 
 export interface InstallEvent {
   id: string;
-  stage: "meta" | "download" | "extract" | "done";
+  stage: "meta" | "download" | "loader" | "extract" | "done";
   progress: Progress;
 }
 
@@ -278,6 +278,8 @@ const b = backend();
 export const api = {
   appInfo: async () => (await b).invoke<AppInfo>("app_info"),
   listVersions: async () => (await b).invoke<Manifest>("list_versions"),
+  /** Versiones de Minecraft que tiene el cargador; null = todas. */
+  loaderMcVersions: async (loader: string) => (await b).invoke<string[] | null>("loader_mc_versions", { loader }),
   listProfiles: async () => (await b).invoke<Profile[]>("list_profiles"),
   createProfile: async (name: string, mcVersion: string, loader: string) =>
     (await b).invoke<Profile>("create_profile", { name, mcVersion, loader }),

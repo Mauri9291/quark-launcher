@@ -76,7 +76,7 @@ class Store {
     });
     api.on<{ id: string; stage: string; progress: Progress }>("install-progress", (e) => {
       const t = this.tasks[e.id] ?? { state: "installing" };
-      this.tasks[e.id] = { ...t, stage: e.stage, progress: e.stage === "download" ? e.progress : t.progress };
+      this.tasks[e.id] = { ...t, stage: e.stage, progress: e.stage === "download" || e.stage === "loader" ? e.progress : t.progress };
       if (e.stage === "done") this.iconEpoch++;
     });
     api.on<AuthStep>("auth-step", (s) => {
@@ -217,8 +217,10 @@ export function clock(startMs: number, now: number): string {
   return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
 }
 
+export const LOADER_NAMES: Record<string, string> = { vanilla: "Vanilla", fabric: "Fabric", neoforge: "NeoForge", forge: "Forge", quilt: "Quilt" };
+
 export function loaderLabel(p: Profile): string {
-  return p.loader === "fabric" ? "Fabric" : "Vanilla";
+  return LOADER_NAMES[p.loader] ?? p.loader;
 }
 
 /** 68.200.000 → "68,2 M" */

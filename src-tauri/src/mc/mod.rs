@@ -10,6 +10,7 @@ pub mod logxml;
 pub mod modicons;
 pub mod modpacks;
 pub mod modrinth;
+pub mod neoforge;
 pub mod mrpack;
 pub mod paths;
 pub mod profiles;
