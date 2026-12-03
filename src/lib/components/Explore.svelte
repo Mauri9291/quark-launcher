@@ -78,6 +78,11 @@
   let loader = $state<string | null>(context && context.loader !== "vanilla" ? context.loader : null);
   let cats = $state<string[]>([]);
   let verOpen = $state(false);
+  let srcOpen = $state(false);
+  const SOURCES: { key: Source; label: string; sub: () => string }[] = [
+    { key: "modrinth", label: "Modrinth", sub: () => t("Abierto, sin publicidad", "Open, no ads") },
+    { key: "curseforge", label: "CurseForge", sub: () => t("El catálogo más grande", "The biggest catalog") },
+  ];
   let verFilter = $state("");
   let hits = $state<Hit[]>([]);
   let total = $state(0);
@@ -173,26 +178,39 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape") verOpen = false;
+    if (e.key === "Escape") verOpen = srcOpen = false;
   }
 </script>
 
-<svelte:window onkeydown={onKey} onclick={() => (verOpen = false)} />
+<svelte:window onkeydown={onKey} onclick={() => (verOpen = srcOpen = false)} />
 
 <section class="view">
   <div class="ex-top">
-    <label class="h-search"><Icon name="search" size={14} /><input placeholder={source === "curseforge" ? t("Buscar en CurseForge", "Search CurseForge") : t("Buscar en Modrinth", "Search Modrinth")} bind:value={query} /></label>
+    <div class="ex-search">
+      <label class="h-search"><Icon name="search" size={14} /><input placeholder={source === "curseforge" ? t("Buscar en CurseForge", "Search CurseForge") : t("Buscar en Modrinth", "Search Modrinth")} bind:value={query} /></label>
+      {#if store.curseforge}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div class="h-select srcsel" class:open={srcOpen} onclick={(e) => e.stopPropagation()}>
+          <button class="h-select-btn" class:open={srcOpen} aria-label={t("Dónde buscar", "Where to search")} onclick={() => { srcOpen = !srcOpen; verOpen = false; }}>
+            <span>{SOURCES.find((x) => x.key === source)?.label}</span><span class="h-select-chev"><Icon name="chev" size={13} /></span>
+          </button>
+          {#if srcOpen}
+            <div class="h-select-menu smenu" role="listbox">
+              {#each SOURCES as x (x.key)}
+                <button class="h-select-opt" class:active={x.key === source} role="option" aria-selected={x.key === source} onclick={() => { setSource(x.key); srcOpen = false; }}>
+                  <span class="opt"><span>{x.label}</span><span class="osub">{x.sub()}</span></span>{#if x.key === source}<Icon name="check" size={13} />{:else}<span></span>{/if}
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
     <div class="ex-row">
       {#each KINDS as k (k.key)}
         <button class="h-tab" class:active={kind === k.key} onclick={() => setKind(k.key)}>{k.label}</button>
       {/each}
       <div class="spacer"></div>
-      {#if store.curseforge}
-        <div class="h-segment srcs">
-          <button class="h-segment-btn" class:active={source === "modrinth"} onclick={() => setSource("modrinth")}>Modrinth</button>
-          <button class="h-segment-btn" class:active={source === "curseforge"} onclick={() => setSource("curseforge")}>CurseForge</button>
-        </div>
-      {/if}
       {#if context}<span class="ctx">{t("Para", "For")} <b>{context.name}</b> · {t("lo elegís al instalar", "you pick when installing")}</span>{/if}
       <span class="h-readout dim">{source === "curseforge" ? "CURSEFORGE" : "MODRINTH"}{#if total}{` · ${compact(total)} ${t("RESULTADOS", "RESULTS")}`}{/if}{#if loading}{` · ${t("BUSCANDO…", "SEARCHING…")}`}{/if}</span>
     </div>
@@ -205,7 +223,7 @@
         <span class="lbl">{t("Versión", "Version")}</span>
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="h-select" class:open={verOpen} onclick={(e) => e.stopPropagation()}>
-          <button class="h-select-btn" class:open={verOpen} class:set={!!version} onclick={() => (verOpen = !verOpen)}>
+          <button class="h-select-btn" class:open={verOpen} class:set={!!version} onclick={() => { verOpen = !verOpen; srcOpen = false; }}>
             <span>{version ?? t("Todas", "All")}</span><span class="h-select-chev"><Icon name="chev" size={13} /></span>
           </button>
           {#if verOpen}
@@ -309,8 +327,16 @@
 <style>
   .view { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .ex-top { display: flex; flex-direction: column; gap: 12px; padding: 20px 26px 12px; border-bottom: 1px solid var(--line-soft); }
-  .ex-top > .h-search { padding: 7px 13px; }
-  .ex-top > .h-search input { font-size: 12.5px; }
+  .ex-search { display: flex; gap: 10px; align-items: stretch; }
+  .ex-search .h-search { flex: 1; padding: 7px 13px; }
+  .ex-search .h-search input { font-size: 12.5px; }
+  .srcsel { position: relative; width: 170px; flex: none; }
+  .srcsel .h-select-btn { width: 100%; height: 100%; font-size: 12.5px; }
+  .smenu { left: auto; right: 0; top: calc(100% + 6px); width: 230px; padding: 6px; z-index: 30; }
+  .smenu .h-select-opt { width: 100%; display: grid; grid-template-columns: 1fr 14px; gap: 8px; align-items: center; }
+  .opt { display: flex; flex-direction: column; gap: 1px; text-align: left; }
+  .opt > span:first-child { font-size: 12.5px; }
+  .osub { font-size: 11px; color: var(--muted); }
   .ex-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .ctx { font-size: 11.5px; color: var(--muted); }
   .ctx b { color: var(--text); font-weight: 600; }
@@ -324,8 +350,6 @@
   .fopt:hover { color: var(--text); background: rgba(255,255,255,.04); }
   .fopt.on { color: var(--text); }
   .fopt.child { padding-left: 20px; font-size: 12px; }
-  .srcs { flex: none; grid-auto-columns: auto; }
-  .srcs .h-segment-btn { padding: 5px 12px; font-size: 11.5px; }
   .small { font-size: 11.5px; padding: 4px; }
   .box { width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line); display: grid; place-items: center; flex: none; }
   .fopt.on .box { background: var(--accent); border-color: var(--accent); color: #fff; }
