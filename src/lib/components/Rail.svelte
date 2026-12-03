@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Face from "./Face.svelte";
   import Icon from "./Icon.svelte";
   import ProfileIcon from "./ProfileIcon.svelte";
   import { store } from "$lib/store.svelte";
@@ -9,6 +10,24 @@
 </script>
 
 <nav class="rail">
+  <!-- Tu personaje: la cara de la cuenta activa; sin cuenta, el lugar para iniciar sesión -->
+  {#if store.account}
+    {@const a = store.account}
+    <button
+      class="head"
+      class:on={store.view.name === "player"}
+      title={a.mcName ?? a.gamertag}
+      aria-label="Tu personaje"
+      onclick={() => (store.view = { name: "player" })}>
+      <Face url={a.skinUrl} name={a.mcName ?? a.gamertag} size={38} />
+      {#if a.status !== "ready"}<span class="h-led {a.status === 'pending_mojang' ? 'warn' : 'danger'}"></span>{/if}
+    </button>
+  {:else}
+    <button class="head empty" class:on={store.view.name === "player"} title="Iniciar sesión" aria-label="Iniciar sesión" onclick={() => (store.view = { name: "player" })}>
+      <Icon name="plus" size={16} />
+    </button>
+  {/if}
+  <div class="rail-sep"></div>
   <button class="h-ghost-icon" class:active={store.view.name === "library"} title="Biblioteca" aria-label="Biblioteca" onclick={() => (store.view = { name: "library" })}>
     <Icon name="grid" size={19} />
   </button>
@@ -29,8 +48,8 @@
     <Icon name="plus" size={18} />
   </button>
   <div class="grow"></div>
-  <button class="h-ghost-icon" class:active={store.view.name === "account"} title="Cuentas y seguridad" aria-label="Cuentas y seguridad" onclick={() => (store.view = { name: "account" })}>
-    <Icon name="shield" size={19} />
+  <button class="h-ghost-icon" class:active={store.view.name === "settings"} title="Ajustes" aria-label="Ajustes" onclick={() => (store.view = { name: "settings" })}>
+    <Icon name="gear" size={19} />
   </button>
 </nav>
 
@@ -42,6 +61,17 @@
   }
   .rail .h-ghost-icon { width: 38px; height: 38px; border-radius: 12px; }
   .rail .h-ghost-icon:disabled { opacity: .35; cursor: default; }
+  .head {
+    width: 38px; height: 38px; border-radius: 10px; padding: 0; position: relative; display: grid; place-items: center;
+    box-shadow: 0 4px 10px rgba(0,0,0,.4);
+    transition: transform var(--t-press) ease, box-shadow var(--t-press) ease;
+  }
+  .head:hover { transform: translateY(-1px); }
+  .head.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px rgba(var(--accent-rgb), .75), 0 0 14px rgba(var(--accent-rgb), .35); }
+  .head.empty { border: 1px dashed rgba(255,255,255,.22); background: rgba(255,255,255,.03); color: var(--muted); box-shadow: none; }
+  .head.empty:hover { color: var(--text); border-color: rgba(255,255,255,.4); }
+  .head.empty.on { border-color: rgba(var(--accent-rgb), .75); color: var(--accent-text); box-shadow: 0 0 14px rgba(var(--accent-rgb), .35); }
+  .head .h-led { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border: 2px solid var(--bg); }
   .rail-sep { width: 26px; height: 1px; background: var(--line); margin: 6px 0; }
   .rail-inst {
     width: 38px; height: 38px; border-radius: 11px; position: relative; padding: 0;

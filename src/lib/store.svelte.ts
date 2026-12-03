@@ -3,7 +3,12 @@
 import { api, type Account, type AccountsView, type AuthStep, type AuthStepName, type AppInfo, type ContentKind, type GameState, type Manifest, type Profile, type Progress } from "./api";
 import { accentFromHex, applyAccent, BRAND } from "./accent";
 
-export type View = { name: "library" } | { name: "profile"; id: string } | { name: "account" } | { name: "explore"; profileId?: string; kind?: ContentKind };
+export type View =
+  | { name: "library" }
+  | { name: "profile"; id: string }
+  | { name: "player" }
+  | { name: "settings"; section?: string }
+  | { name: "explore"; profileId?: string; kind?: ContentKind };
 
 interface Task {
   state: GameState["state"];
@@ -64,6 +69,8 @@ class Store {
     this.info = await api.appInfo();
     await this.refresh();
     this.accounts = await api.accountsGet();
+    // Primera vez (sin cuentas): arranca en "Tu personaje", que ofrece iniciar sesión.
+    if (!this.accounts.accounts.length) this.view = { name: "player" };
     for (const r of await api.runningProfiles()) this.tasks[r.id] = { state: "running", startedMs: r.startedMs };
 
     api.on<GameState>("game-state", (s) => {
@@ -178,6 +185,8 @@ class Store {
     if (!id) return;
     try {
       this.accounts = await api.accountLogout(id);
+      // Sin cuentas: de vuelta al lugar para iniciar sesión (la cabeza del riel, marcada).
+      if (!this.accounts.accounts.length) this.view = { name: "player" };
     } catch (e) {
       this.banner = { kind: "danger", text: String(e) };
     }

@@ -6,6 +6,7 @@
   import ProfileView from "$lib/components/ProfileView.svelte";
   import NewProfile from "$lib/components/NewProfile.svelte";
   import AccountView from "$lib/components/AccountView.svelte";
+  import PlayerView from "$lib/components/PlayerView.svelte";
   import Explore from "$lib/components/Explore.svelte";
   import LoginModal from "$lib/components/LoginModal.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -60,7 +61,9 @@
       <div class="center"></div>
     {:else if store.view.name === "explore"}
       {#key `${store.view.profileId}:${store.view.kind}`}<Explore initialProfile={store.view.profileId} initialKind={store.view.kind} />{/key}
-    {:else if store.view.name === "account"}
+    {:else if store.view.name === "player"}
+      <PlayerView />
+    {:else if store.view.name === "settings"}
       <AccountView />
     {:else if profile}
       {#key profile.id}<ProfileView p={profile} />{/key}

@@ -11,6 +11,8 @@ html, body { overflow: hidden; }
   display: grid; grid-template-rows: 36px 1fr;
 }
 .app > *:not(.h-ambient-glow):not(.h-scrim):not(.h-modal-back):not(.h-banner) { position: relative; z-index: 1; }
+/* La barra de título va arriba del cuerpo: sus menús (cuentas) se despliegan sobre el contenido. */
+.app > .h-titlebar:not(.h-ambient-glow):not(.h-scrim):not(.h-modal-back):not(.h-banner) { z-index: 5; }
 
 h1 { font-size: 22px; font-weight: 750; letter-spacing: -.02em; }
 h2 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -.01em; }
