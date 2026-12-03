@@ -39,6 +39,8 @@ pub struct AppState {
     pub modrinth_cache: tokio::sync::Mutex<mc::modrinth::Cache>,
     /// Último `.mrpack` local leído (token, bytes), para instalarlo sin volver a mandarlo.
     pub pack_file: Mutex<Option<(String, std::sync::Arc<Vec<u8>>)>>,
+    /// Lo que cada cuenta tiene puesto en Minecraft (skin, capas), consultado hace poco.
+    pub remote_cache: Mutex<skins::RemoteCache>,
 }
 
 /// `%20` → espacio, etc. (los nombres de capturas llegan codificados en la URL).
@@ -169,6 +171,7 @@ pub fn run() {
                 modrinth: mc::modrinth::client(),
                 modrinth_cache: tokio::sync::Mutex::new(Default::default()),
                 pack_file: Mutex::new(None),
+                remote_cache: Mutex::new(Default::default()),
             });
             Ok(())
         })

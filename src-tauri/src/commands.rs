@@ -829,13 +829,21 @@ fn set_skin_url(state: &AppState, account_id: &str, url: &str) {
     }
 }
 
-async fn aspects_view(state: &AppState, account_id: &str) -> AspectsView {
+/// `fresh`: consultar a Mojang aunque haya algo en la caché (después de "Usar").
+async fn aspects_view(state: &AppState, account_id: &str, fresh: bool) -> AspectsView {
     let root = &state.paths.root;
-    let remote = async {
-        let (_, s) = session_for(state, account_id).await?;
-        crate::skins::remote(&state.http, &s.token, root, account_id).await
-    }
-    .await;
+    let now = std::time::Instant::now();
+    let cached = if fresh { None } else { state.remote_cache.lock().unwrap().get(account_id, now) };
+    let remote = match cached {
+        Some(r) => Ok(r),
+        None => async {
+            let (_, s) = session_for(state, account_id).await?;
+            let r = crate::skins::remote(&state.http, &s.token, root, account_id).await?;
+            state.remote_cache.lock().unwrap().put(account_id, r.clone(), now);
+            anyhow::Ok(r)
+        }
+        .await,
+    };
     match remote {
         Ok(r) => {
             let _ = crate::skins::import_unknown(root, account_id, &r);
@@ -873,7 +881,7 @@ fn known_account(state: &AppState, id: &str) -> Res<()> {
 #[tauri::command]
 pub async fn aspects_get(state: State<'_, AppState>, account_id: String) -> Res<AspectsView> {
     known_account(&state, &account_id)?;
-    Ok(aspects_view(&state, &account_id).await)
+    Ok(aspects_view(&state, &account_id, false).await)
 }
 
 #[tauri::command]
@@ -919,9 +927,13 @@ pub fn aspect_delete(state: State<AppState>, account_id: String, id: String) -> 
 pub async fn aspect_apply(state: State<'_, AppState>, account_id: String, id: String) -> Res<AspectsView> {
     known_account(&state, &account_id)?;
     let (_, s) = session_for(&state, &account_id).await.map_err(err)?;
-    let r = crate::skins::apply(&state.http, &s.token, &state.paths.root, &account_id, &id).await.map_err(err)?;
+    let r = crate::skins::apply(&state.http, &s.token, &state.paths.root, &account_id, &id).await;
+    // Lo puesto pudo cambiar (aunque haya fallado a mitad: skin sí, capa no): la caché vieja
+    // ya no sirve.
+    state.remote_cache.lock().unwrap().forget(&account_id);
+    let r = r.map_err(err)?;
     set_skin_url(&state, &account_id, &r.skin_url);
-    Ok(aspects_view(&state, &account_id).await)
+    Ok(aspects_view(&state, &account_id, true).await)
 }
 
 #[tauri::command]
@@ -996,6 +1008,7 @@ pub async fn account_logout(state: State<'_, AppState>, id: String) -> Res<Accou
     }
     let _guard = state.accounts_lock.lock().await;
     state.session.lock().await.remove(&id);
+    state.remote_cache.lock().unwrap().forget(&id);
     accounts::delete_refresh(&id).map_err(err)?;
     // Si quedó la entrada de antes de las cuentas múltiples, también se va.
     accounts::delete_legacy_refresh();

@@ -62,6 +62,27 @@ fn dir(root: &Path, acc: &str) -> PathBuf {
     accounts::dir(root, acc)
 }
 
+/// Cuánto vale lo consultado a Mojang antes de volver a pedirlo al abrir Tu personaje.
+pub const REMOTE_TTL: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Lo que cada cuenta tiene puesto, en memoria durante la sesión de Quark: abrir Tu personaje
+/// no vuelve a pedir el perfil ni a bajar la skin mientras no venza. "Usar" siempre consulta
+/// de nuevo antes de cambiar nada (ver `apply`).
+#[derive(Default)]
+pub struct RemoteCache(std::collections::HashMap<String, (std::time::Instant, RemoteState)>);
+
+impl RemoteCache {
+    pub fn get(&self, acc: &str, now: std::time::Instant) -> Option<RemoteState> {
+        self.0.get(acc).filter(|(at, _)| now.duration_since(*at) < REMOTE_TTL).map(|(_, r)| r.clone())
+    }
+    pub fn put(&mut self, acc: &str, r: RemoteState, now: std::time::Instant) {
+        self.0.insert(acc.to_string(), (now, r));
+    }
+    pub fn forget(&mut self, acc: &str) {
+        self.0.remove(acc);
+    }
+}
+
 pub fn skin_path(root: &Path, acc: &str, sha1: &str) -> PathBuf {
     dir(root, acc).join("skins").join(format!("{sha1}.png"))
 }
@@ -402,6 +423,20 @@ pub async fn apply(client: &reqwest::Client, token: &str, root: &Path, acc: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_de_mojang_vence_y_es_por_cuenta() {
+        let r = RemoteState { skin_url: "u".into(), skin_sha1: "s".into(), skin_pixels: "p".into(), skin_png: vec![], variant: "classic".into(), cape_id: None, capes: vec![] };
+        let t0 = std::time::Instant::now();
+        let mut c = RemoteCache::default();
+        assert!(c.get("a", t0).is_none());
+        c.put("a", r, t0);
+        assert!(c.get("a", t0 + REMOTE_TTL / 2).is_some());
+        assert!(c.get("b", t0).is_none(), "otra cuenta no ve la caché de esta");
+        assert!(c.get("a", t0 + REMOTE_TTL).is_none(), "vencida");
+        c.forget("a");
+        assert!(c.get("a", t0).is_none());
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("quark-skins-{name}-{}", std::process::id()));
