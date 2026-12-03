@@ -79,9 +79,9 @@
   let cats = $state<string[]>([]);
   let verOpen = $state(false);
   let srcOpen = $state(false);
-  const SOURCES: { key: Source; label: string; sub: () => string }[] = [
-    { key: "modrinth", label: "Modrinth", sub: () => t("Abierto, sin publicidad", "Open, no ads") },
-    { key: "curseforge", label: "CurseForge", sub: () => t("El catálogo más grande", "The biggest catalog") },
+  const SOURCES: { key: Source; label: string }[] = [
+    { key: "modrinth", label: "Modrinth" },
+    { key: "curseforge", label: "CurseForge" },
   ];
   let verFilter = $state("");
   let hits = $state<Hit[]>([]);
@@ -198,7 +198,7 @@
             <div class="h-select-menu smenu" role="listbox">
               {#each SOURCES as x (x.key)}
                 <button class="h-select-opt" class:active={x.key === source} role="option" aria-selected={x.key === source} onclick={() => { setSource(x.key); srcOpen = false; }}>
-                  <span class="opt"><span>{x.label}</span><span class="osub">{x.sub()}</span></span>{#if x.key === source}<Icon name="check" size={13} />{:else}<span></span>{/if}
+                  <span>{x.label}</span>{#if x.key === source}<Icon name="check" size={13} />{:else}<span></span>{/if}
                 </button>
               {/each}
             </div>
@@ -332,11 +332,8 @@
   .ex-search .h-search input { font-size: 12.5px; }
   .srcsel { position: relative; width: 170px; flex: none; }
   .srcsel .h-select-btn { width: 100%; height: 100%; font-size: 12.5px; }
-  .smenu { left: auto; right: 0; top: calc(100% + 6px); width: 230px; padding: 6px; z-index: 30; }
-  .smenu .h-select-opt { width: 100%; display: grid; grid-template-columns: 1fr 14px; gap: 8px; align-items: center; }
-  .opt { display: flex; flex-direction: column; gap: 1px; text-align: left; }
-  .opt > span:first-child { font-size: 12.5px; }
-  .osub { font-size: 11px; color: var(--muted); }
+  .smenu { left: 0; right: 0; top: calc(100% + 6px); padding: 6px; z-index: 30; }
+  .smenu .h-select-opt { width: 100%; display: grid; grid-template-columns: 1fr 14px; gap: 8px; align-items: center; font-size: 12.5px; }
   .ex-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .ctx { font-size: 11.5px; color: var(--muted); }
   .ctx b { color: var(--text); font-weight: 600; }
