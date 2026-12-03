@@ -90,6 +90,28 @@
     }
   }
 
+  // Capas: el clic cambia la capa del aspecto elegido (un aspecto es skin + capa). Si ese
+  // aspecto es el puesto en Minecraft, se aplica en el momento; si no, queda para "Usar".
+  let capeBusy = $state(false);
+  async function setCape(capeId: string | null) {
+    if (!acc || !sel || !view || capeBusy || (sel.capeId ?? null) === capeId) return;
+    const [accountId, aspectId, wasInUse] = [acc.id, sel.id, inUse];
+    capeBusy = true;
+    try {
+      await api.aspectUpdate(accountId, aspectId, capeId ? { capeId } : { clearCape: true });
+      if (view) view.aspects = view.aspects.map((a) => (a.id === aspectId ? { ...a, capeId } : a));
+      if (wasInUse && !useBlocked) {
+        view = await api.aspectApply(accountId, aspectId);
+        store.accounts = await api.accountsGet();
+      }
+    } catch (e) {
+      store.banner = { kind: "warn", text: String(e) };
+      load(accountId);
+    } finally {
+      capeBusy = false;
+    }
+  }
+
   async function duplicate(a: Aspect) {
     menuFor = null;
     if (!acc) return;
@@ -205,6 +227,36 @@
               <span class="meta">{t("Desde un PNG", "From a PNG")}</span>
             </button>
           </div>
+
+          <div class="lhead capes-head">
+            <span class="h-tag">{t("CAPAS", "CAPES")}</span>
+            <span class="h-readout dim">{view.capes.length}</span>
+            {#if sel}
+              <span class="sub small hint">
+                {capeBusy
+                  ? t("Cambiando la capa…", "Changing the cape…")
+                  : inUse && !useBlocked
+                    ? t("Se cambia en Minecraft al instante.", "It changes in Minecraft right away.")
+                    : t(`Se guarda en «${sel.name}»; para ponerla en Minecraft, tocá Usar.`, `It’s saved in “${sel.name}”; to wear it in Minecraft, press Use.`)}
+              </span>
+            {/if}
+          </div>
+          {#if view.capes.length}
+            <div class="capes">
+              <button class="ctile" class:on={!!sel && !sel.capeId} disabled={!sel || capeBusy} onclick={() => setCape(null)}>
+                <span class="cfront none"><Icon name="close" size={16} /></span>
+                <span class="nm">{t("Sin capa", "No cape")}</span>
+              </button>
+              {#each view.capes as c (c.id)}
+                <button class="ctile" class:on={sel?.capeId === c.id} disabled={!sel || capeBusy} title={c.alias} onclick={() => setCape(c.id)}>
+                  <span class="cfront" style="background-image:url('{capeUrl(acc.id, c.id)}')"></span>
+                  <span class="nm">{c.alias}</span>
+                </button>
+              {/each}
+            </div>
+          {:else}
+            <p class="sub small left">{t("Esta cuenta no tiene capas (o no se pudieron consultar).", "This account has no capes (or they couldn’t be checked).")}</p>
+          {/if}
         </div>
       </div>
     {/if}
@@ -281,6 +333,22 @@
   .card.new { border-style: dashed; border-color: rgba(255,255,255,.14); color: var(--muted); }
   .card.new:hover { color: var(--text); border-color: rgba(var(--accent-rgb), .5); }
   .plus { height: 104px; display: grid; place-items: center; }
+  /* Capas: frente de la capa = 10×16 px de la textura de 64×32 (x 1, y 1), ×4 y pixelado */
+  .capes-head { margin-top: 10px; }
+  .hint { text-align: left; }
+  .left { text-align: left; }
+  .capes { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
+  .ctile {
+    display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 12px 6px 10px; border-radius: 12px;
+    background: rgba(255,255,255,.025); border: 1px solid var(--line-soft); transition: background 140ms ease, border-color 140ms ease, transform var(--t-press) ease;
+  }
+  .ctile:hover:not(:disabled) { background: rgba(255,255,255,.05); transform: translateY(-1px); }
+  .ctile.on { border-color: rgba(var(--accent-rgb), .6); background: rgba(var(--accent-rgb), .08); box-shadow: 0 0 16px rgba(var(--accent-rgb), .15); }
+  .ctile:disabled { cursor: default; opacity: .6; }
+  .ctile.on:disabled { opacity: 1; }
+  .ctile .nm { font-size: 11.5px; }
+  .cfront { width: 40px; height: 64px; border-radius: 4px; background-size: 256px 128px; background-position: -4px -4px; image-rendering: pixelated; box-shadow: 0 4px 10px rgba(0,0,0,.4), 0 0 0 1px rgba(255,255,255,.08); }
+  .cfront.none { display: grid; place-items: center; background: rgba(255,255,255,.04); color: var(--muted); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
   .confirm { width: 420px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
   .m-actions { display: flex; justify-content: flex-end; gap: 8px; }
 </style>
