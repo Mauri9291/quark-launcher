@@ -247,6 +247,11 @@ class Store {
 
 export const store = new Store();
 
+// Solo en desarrollo: si este archivo cambia, recargar la ventana entera. Con la recarga en
+// caliente quedaban dos stores: los eventos del backend (juego abierto/cerrado, progreso) iban al
+// viejo y la pantalla dibujaba el nuevo, que no se actualizaba más (la barra lateral, por ejemplo).
+if (import.meta.hot) import.meta.hot.accept(() => location.reload());
+
 /** Mismo tono para el acento que para el logo del perfil. */
 export function hueHex(h: number, s = 72, l = 58): string {
   s /= 100;
