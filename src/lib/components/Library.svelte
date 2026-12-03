@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import ProfileIcon from "./ProfileIcon.svelte";
   import ProfileStats from "./ProfileStats.svelte";
@@ -141,7 +142,7 @@
 <section class="view">
   <div class="scroll">
     {#if hero && heroTask}
-      <span class="h-tag">{hero.id === store.profiles[0]?.id ? "CONTINUAR" : "PERFIL"}</span>
+      <span class="h-tag">{hero.id === store.profiles[0]?.id ? t("CONTINUAR", "CONTINUE") : t("PERFIL", "PROFILE")}</span>
       <div class="hero">
         <Tesseract size={170} state={instrumentState(hero)} progress={progressOf(hero)} />
         <div class="hero-meta">
@@ -154,13 +155,13 @@
           <Readout p={hero} />
         </div>
         <div class="hero-side">
-          <button class="h-btn" title="Abrir el perfil (contenido, registro y ajustes)" aria-label="Abrir el perfil" onclick={() => store.open(hero.id)}><Icon name="sliders" size={17} /></button>
+          <button class="h-btn" title={t("Abrir el perfil (contenido, registro y ajustes)", "Open the profile (content, log and settings)")} aria-label={t("Abrir el perfil", "Open the profile")} onclick={() => store.open(hero.id)}><Icon name="sliders" size={17} /></button>
           <div class="hero-play">
             {#if heroTask.state === "running"}
-              <button class="h-btn big danger" title="Cerrar el juego" aria-label="Cerrar el juego" onclick={() => store.stop(hero.id)}><Icon name="stop" size={22} /></button>
-              <span class="lbl">Cerrar</span>
+              <button class="h-btn big danger" title={t("Cerrar el juego", "Close the game")} aria-label={t("Cerrar el juego", "Close the game")} onclick={() => store.stop(hero.id)}><Icon name="stop" size={22} /></button>
+              <span class="lbl">{t("Cerrar", "Close")}</span>
             {:else}
-              <button class="h-primary" title="Jugar" aria-label="Jugar" disabled={busy(hero)} onclick={() => store.play(hero.id)}><Icon name="play" size={26} /></button>
+              <button class="h-primary" title={t("Jugar", "Play")} aria-label={t("Jugar", "Play")} disabled={busy(hero)} onclick={() => store.play(hero.id)}><Icon name="play" size={26} /></button>
               <span class="lbl">{busy(hero) ? "Preparando" : "Jugar"}</span>
             {/if}
           </div>
@@ -168,10 +169,10 @@
       </div>
 
       <div class="bar">
-        <h2>Tus perfiles</h2>
+        <h2>{t("Tus perfiles", "Your profiles")}</h2>
         <span class="h-readout dim">{store.profiles.length}</span>
         <div class="spacer"></div>
-        <label class="h-search"><Icon name="search" size={14} /><input placeholder="Buscar perfil" bind:value={query} /></label>
+        <label class="h-search"><Icon name="search" size={14} /><input placeholder={t("Buscar perfil", "Search profile")} bind:value={query} /></label>
       </div>
 
       <div
@@ -185,7 +186,7 @@
         onmouseleave={() => { mouseX = null; hoverTint(store.current); }}>
         {#each list as p (p.id)}
           <div class="inst" class:sel={p.id === hero.id} role="listitem" data-id={p.id} onmouseenter={() => hoverTint(p)}>
-            <button class="inst-hit" aria-label="Elegir {p.name}" title="Clic: elegir · Doble clic: abrir" onclick={() => select(p)} ondblclick={() => store.open(p.id)}></button>
+            <button class="inst-hit" aria-label={t(`Elegir ${p.name}`, `Select ${p.name}`)} title={t("Clic: elegir · Doble clic: abrir", "Click: select · Double click: open")} onclick={() => select(p)} ondblclick={() => store.open(p.id)}></button>
             <div class="inst-top">
               <ProfileIcon {p} />
               <div>
@@ -199,35 +200,35 @@
             <div class="inst-foot">
               <Readout {p} compact />
               {#if !busy(p)}
-                <button class="h-btn qplay" aria-label="Jugar {p.name}" onclick={() => store.play(p.id)}><Icon name="play" size={14} /></button>
+                <button class="h-btn qplay" aria-label={t(`Jugar ${p.name}`, `Play ${p.name}`)} onclick={() => store.play(p.id)}><Icon name="play" size={14} /></button>
               {/if}
             </div>
           </div>
         {/each}
         {#if !query}
-          <button class="inst add" onclick={() => (store.newProfileOpen = true)}><Icon name="plus" size={16} stroke={2} />Nuevo perfil</button>
+          <button class="inst add" onclick={() => (store.newProfileOpen = true)}><Icon name="plus" size={16} stroke={2} />{t("Nuevo perfil", "New profile")}</button>
         {:else if list.length === 0}
-          <p class="sub empty-q">Sin perfiles que coincidan con “{query}”.</p>
+          <p class="sub empty-q">{t(`Sin perfiles que coincidan con “${query}”.`, `No profiles match “${query}”.`)}</p>
         {/if}
       </div>
 
       <div class="bar sec-bar">
-        <h2>Estadísticas</h2>
-        <span class="muted small">de {hero.name}</span>
+        <h2>{t("Estadísticas", "Stats")}</h2>
+        <span class="muted small">{t(`de ${hero.name}`, `of ${hero.name}`)}</span>
       </div>
       <ProfileStats p={hero} />
 
       <div class="bar shots-bar">
-        <h2>Capturas</h2>
-        <span class="muted small">de {hero.name}</span>
+        <h2>{t("Capturas", "Screenshots")}</h2>
+        <span class="muted small">{t(`de ${hero.name}`, `of ${hero.name}`)}</span>
         {#if shots.length}<span class="h-readout dim">{shots.length}</span>{/if}
         <div class="spacer"></div>
-        <button class="btn-txt" onclick={() => api.openScreenshotsDir(hero.id)}><Icon name="folder" size={13} />Abrir carpeta</button>
+        <button class="btn-txt" onclick={() => api.openScreenshotsDir(hero.id)}><Icon name="folder" size={13} />{t("Abrir carpeta", "Open folder")}</button>
       </div>
       {#if shotsFor === hero.id && shots.length === 0}
         <div class="no-shots">
           <span class="h-ghost-icon static"><Icon name="image" size={20} /></span>
-          <p class="sub">Todavía no hay capturas en este perfil. Adentro del juego se sacan con <b>F2</b>.</p>
+          <p class="sub">{t("Todavía no hay capturas en este perfil. Adentro del juego se sacan con", "No screenshots in this profile yet. In game, take them with")} <b>F2</b>.</p>
         </div>
       {:else}
         <div class="shots" bind:clientWidth={shotsWidth}>
@@ -240,16 +241,16 @@
         </div>
         {#if shots.length > SHOTS_PREVIEW}
           <button class="h-more" onclick={() => (showAllShots = !showAllShots)}>
-            {showAllShots ? "Ver menos" : `Ver más (${shots.length - SHOTS_PREVIEW})`}
+            {showAllShots ? t("Ver menos", "Show less") : t(`Ver más (${shots.length - SHOTS_PREVIEW})`, `Show more (${shots.length - SHOTS_PREVIEW})`)}
           </button>
         {/if}
       {/if}
     {:else}
       <div class="empty">
         <Tesseract size={200} state="idle" />
-        <h1>Todavía no tenés perfiles</h1>
-        <p class="sub">Un perfil es una versión de Minecraft con su propia carpeta de mundos, mods y opciones.</p>
-        <button class="h-primary wide" onclick={() => (store.newProfileOpen = true)}>Crear el primero</button>
+        <h1>{t("Todavía no tenés perfiles", "You don't have profiles yet")}</h1>
+        <p class="sub">{t("Un perfil es una versión de Minecraft con su propia carpeta de mundos, mods y opciones.", "A profile is a Minecraft version with its own folder of worlds, mods and options.")}</p>
+        <button class="h-primary wide" onclick={() => (store.newProfileOpen = true)}>{t("Crear el primero", "Create the first one")}</button>
       </div>
     {/if}
   </div>

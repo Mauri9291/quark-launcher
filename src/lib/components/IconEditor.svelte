@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import ProfileIcon from "./ProfileIcon.svelte";
   import { api, customMock, mcIconUrl, type Profile } from "$lib/api";
@@ -66,8 +67,8 @@
 <div class="h-modal-back" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div class="h-modal ed" role="dialog" aria-modal="true" aria-labelledby="ie-title">
     <div class="m-head">
-      <div><span class="h-tag">PERFIL</span><h2 id="ie-title">Icono y color</h2></div>
-      <button class="h-ghost-icon" aria-label="Cerrar" onclick={onclose}><Icon name="close" size={14} /></button>
+      <div><span class="h-tag">{t("PERFIL", "PROFILE")}</span><h2 id="ie-title">{t("Icono y color", "Icon and colour")}</h2></div>
+      <button class="h-ghost-icon" aria-label={t("Cerrar", "Close")} onclick={onclose}><Icon name="close" size={14} /></button>
     </div>
 
     <div class="preview">
@@ -75,32 +76,32 @@
       <div class="pv-side">
         <div class="pv-name">{p.name}</div>
         <div class="pv-actions">
-          <button class="btn-txt" disabled={busy} onclick={() => setIcon("random")}><Icon name="refresh" size={13} />Otro al azar</button>
-          <button class="btn-txt" disabled={busy} onclick={() => file?.click()}><Icon name="image" size={13} />Subir imagen</button>
-          <button class="btn-txt" disabled={busy || !p.icon} onclick={() => setIcon(null)}>Usar la inicial</button>
+          <button class="btn-txt" disabled={busy} onclick={() => setIcon("random")}><Icon name="refresh" size={13} />{t("Otro al azar", "Random one")}</button>
+          <button class="btn-txt" disabled={busy} onclick={() => file?.click()}><Icon name="image" size={13} />{t("Subir imagen", "Upload image")}</button>
+          <button class="btn-txt" disabled={busy || !p.icon} onclick={() => setIcon(null)}>{t("Usar la inicial", "Use the initial")}</button>
         </div>
-        <span class="sub small">La imagen se recorta en cuadrado, al centro.</span>
+        <span class="sub small">{t("La imagen se recorta en cuadrado, al centro.", "The image is cropped to a centred square.")}</span>
       </div>
       <input bind:this={file} type="file" accept="image/png,image/jpeg" hidden onchange={upload} />
     </div>
 
-    <span class="lbl">Color</span>
+    <span class="lbl">{t("Color", "Colour")}</span>
     <div class="h-swatches">
       {#each HUES as h (h)}
-        <button class="h-swatch" class:selected={hueDist(h, shownHue) < 7.5} style="--sw:{hueHex(h)}" aria-label="Tono {h}" disabled={busy} onclick={() => setHue(h)}></button>
+        <button class="h-swatch" class:selected={hueDist(h, shownHue) < 7.5} style="--sw:{hueHex(h)}" aria-label={t(`Tono ${h}`, `Hue ${h}`)} disabled={busy} onclick={() => setHue(h)}></button>
       {/each}
     </div>
     <div class="hue-row">
       <input class="hue" type="range" min="0" max="359" step="1" value={shownHue} style="--rainbow:{RAINBOW};--sw:{hueHex(shownHue)}"
-        aria-label="Tono libre" disabled={busy} oninput={dragHue} onchange={() => hueDraft !== null && setHue(hueDraft)} />
+        aria-label={t("Tono libre", "Free hue")} disabled={busy} oninput={dragHue} onchange={() => hueDraft !== null && setHue(hueDraft)} />
       <span class="h-readout"><span class="hot">{shownHue}°</span></span>
     </div>
 
-    <span class="lbl">De Minecraft</span>
+    <span class="lbl">{t("De Minecraft", "From Minecraft")}</span>
     {#if icons === null}
-      <p class="sub small">Buscando texturas…</p>
+      <p class="sub small">{t("Buscando texturas…", "Looking for textures…")}</p>
     {:else if icons.length === 0}
-      <p class="sub small">Las texturas salen del juego: aparecen cuando haya alguna versión descargada.</p>
+      <p class="sub small">{t("Las texturas salen del juego: aparecen cuando haya alguna versión descargada.", "Textures come from the game: they show up once some version is downloaded.")}</p>
     {:else}
       <div class="grid" style="--h:{p.hue}">
         {#each icons.filter((n) => !broken.has(n)) as n (n)}

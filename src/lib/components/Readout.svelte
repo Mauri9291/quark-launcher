@@ -36,7 +36,7 @@
     {#if !compact}<span class="dim">{tr("SE BAJA AL JUGAR", "DOWNLOADS ON PLAY")}</span>{/if}
   {:else}
     <span>{tr("LISTO", "READY")} <span class="dim">○ {tr("EN REPOSO", "IDLE")}</span></span>
-    <span class="dim">JUGADO {playedLabel(p.playedSecs)}</span>
+    <span class="dim">{tr("JUGADO", "PLAYED")} {playedLabel(p.playedSecs)}</span>
   {/if}
 </div>
 

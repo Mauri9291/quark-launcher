@@ -1,6 +1,6 @@
 // Estado de la app (Svelte 5 runes): perfiles, juego en curso, descargas y registros.
 
-import { i18n } from "./i18n.svelte";
+import { i18n, plural, t } from "./i18n.svelte";
 import { api, type Account, type AccountsView, type Settings, type AuthStep, type AuthStepName, type AppInfo, type ContentKind, type GameState, type Manifest, type Profile, type Progress } from "./api";
 import { accentFromHex, applyAccent, BRAND } from "./accent";
 
@@ -240,16 +240,16 @@ export function tintFor(p: Profile | null) {
 }
 
 export function ago(ms: number | null): string {
-  if (!ms) return "Nunca jugado";
+  if (!ms) return t("Nunca jugado", "Never played");
   const s = (Date.now() - ms) / 1000;
-  if (s < 90) return "Jugaste recién";
-  if (s < 3600) return `Jugaste hace ${Math.round(s / 60)} min`;
+  if (s < 90) return t("Jugaste recién", "Played just now");
+  if (s < 3600) return t(`Jugaste hace ${Math.round(s / 60)} min`, `Played ${Math.round(s / 60)} min ago`);
   if (s < 86400) {
     const h = Math.round(s / 3600);
-    return `Jugaste hace ${h} ${h === 1 ? "hora" : "horas"}`;
+    return t(`Jugaste hace ${h} ${plural(h, ["hora", "horas"], ["hour", "hours"])}`, `Played ${h} ${plural(h, ["hora", "horas"], ["hour", "hours"])} ago`);
   }
   const d = Math.round(s / 86400);
-  return `Jugaste hace ${d} ${d === 1 ? "día" : "días"}`;
+  return t(`Jugaste hace ${d} ${plural(d, ["día", "días"], ["day", "days"])}`, `Played ${d} ${plural(d, ["día", "días"], ["day", "days"])} ago`);
 }
 
 export function playedLabel(secs: number): string {

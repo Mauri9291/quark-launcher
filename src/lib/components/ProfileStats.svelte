@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { i18n, t } from "$lib/i18n.svelte";
   import { api, type Profile, type ProfileStats } from "$lib/api";
   import { store } from "$lib/store.svelte";
 
@@ -51,37 +52,38 @@
     if (bytes >= 1e9) return `${(bytes / 1073741824).toFixed(1).replace(".", ",")} GB`;
     return `${Math.max(1, Math.round(bytes / 1048576))} MB`;
   }
-  const dayName = (d: Date) => d.toLocaleDateString("es-AR", { weekday: "short", day: "numeric", month: "short" });
-  const created = $derived(new Date(p.createdAt).toLocaleDateString("es-AR", { day: "numeric", month: "short", year: "numeric" }));
+  const loc = $derived(i18n.lang === "en" ? "en-US" : "es-AR");
+  const dayName = (d: Date) => d.toLocaleDateString(loc, { weekday: "short", day: "numeric", month: "short" });
+  const created = $derived(new Date(p.createdAt).toLocaleDateString(loc, { day: "numeric", month: "short", year: "numeric" }));
 </script>
 
 <div class="stats" class:loading={statsFor !== p.id}>
   <div class="cells">
-    <div class="cell"><span class="lbl">Tiempo jugado</span><span class="val hot">{dur(p.playedSecs)}</span></div>
-    <div class="cell"><span class="lbl">Sesiones</span><span class="val">{sessions.length || "—"}</span></div>
-    <div class="cell"><span class="lbl">Más larga</span><span class="val">{longest ? dur(longest) : "—"}</span></div>
-    <div class="cell"><span class="lbl">Mundos</span><span class="val">{stats?.worlds ?? "—"}</span></div>
+    <div class="cell"><span class="lbl">{t("Tiempo jugado", "Time played")}</span><span class="val hot">{dur(p.playedSecs)}</span></div>
+    <div class="cell"><span class="lbl">{t("Sesiones", "Sessions")}</span><span class="val">{sessions.length || "—"}</span></div>
+    <div class="cell"><span class="lbl">{t("Más larga", "Longest")}</span><span class="val">{longest ? dur(longest) : "—"}</span></div>
+    <div class="cell"><span class="lbl">{t("Mundos", "Worlds")}</span><span class="val">{stats?.worlds ?? "—"}</span></div>
     {#if p.loader !== "vanilla"}
       <div class="cell"><span class="lbl">Mods</span><span class="val">{stats?.mods ?? "—"}</span></div>
     {/if}
     <div class="cell"><span class="lbl">Packs</span><span class="val">{stats ? stats.resourcePacks + stats.shaderPacks : "—"}</span></div>
-    <div class="cell"><span class="lbl">Espacio</span><span class="val">{stats ? size(stats.diskBytes) : "—"}</span></div>
-    <div class="cell"><span class="lbl">Creado</span><span class="val small">{created}</span></div>
+    <div class="cell"><span class="lbl">{t("Espacio", "Disk space")}</span><span class="val">{stats ? size(stats.diskBytes) : "—"}</span></div>
+    <div class="cell"><span class="lbl">{t("Creado", "Created")}</span><span class="val small">{created}</span></div>
   </div>
 
   <div class="activity">
     <div class="act-head">
-      <span class="lbl">Últimos 14 días</span>
+      <span class="lbl">{t("Últimos 14 días", "Last 14 days")}</span>
       <span class="lbl dim">{recent ? dur(recent) : "sin partidas"}</span>
     </div>
-    <div class="bars" role="img" aria-label="Minutos jugados por día en los últimos 14 días">
+    <div class="bars" role="img" aria-label={t("Minutos jugados por día en los últimos 14 días", "Minutes played per day in the last 14 days")}>
       {#each days as d, i (i)}
-        <div class="bar" class:today={i === DAYS - 1} title="{dayName(d.date)} · {d.secs ? dur(d.secs) : 'sin jugar'}">
+        <div class="bar" class:today={i === DAYS - 1} title="{dayName(d.date)} · {d.secs ? dur(d.secs) : t('sin jugar', 'not played')}">
           <span class="fill" class:empty={!d.secs} style="height:{d.secs ? Math.max(8, (d.secs / peak) * 100) : 0}%"></span>
         </div>
       {/each}
     </div>
-    <div class="axis"><span>{days[0].date.toLocaleDateString("es-AR", { day: "numeric", month: "short" })}</span><span>Hoy</span></div>
+    <div class="axis"><span>{days[0].date.toLocaleDateString(loc, { day: "numeric", month: "short" })}</span><span>{t("Hoy", "Today")}</span></div>
   </div>
 </div>
 
