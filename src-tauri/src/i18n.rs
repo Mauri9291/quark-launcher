@@ -1,7 +1,16 @@
 //! Idioma de los textos que arma el backend (errores, avisos, líneas `[Quark]` del registro).
-//! Cada mensaje se escribe con los dos idiomas juntos donde se arma: `tr("Hola", "Hello")`.
+//!
+//! Dos formas:
+//! - `tr("Hola", "Hello")` donde se arma un texto nuevo.
+//! - `localize(texto)` en el borde (errores de comandos, estado del juego, registro): traduce los
+//!   mensajes en español de la tabla `TABLE`. Así los ~150 mensajes de error no se tocan uno por uno
+//!   y siguen siendo la fuente en castellano. Los `{…}` de la tabla son las partes variables
+//!   (rutas, versiones, nombres); se pasan tal cual, traducidas a su vez si son otro mensaje.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use regex::Regex;
 
 static ENGLISH: AtomicBool = AtomicBool::new(false);
 
@@ -28,6 +37,246 @@ pub fn system_language() -> &'static str {
     from_locale(&sys_locale::get_locale().unwrap_or_default())
 }
 
+/// Mensajes del backend: español (como está en el código) → inglés. Mismo orden de `{…}`.
+const TABLE: &[(&str, &str)] = &[
+    // Cuentas y login
+    ("No se pudo abrir el Administrador de credenciales", "Couldn't open the Credential Manager"),
+    ("No se pudo guardar la sesión en el Administrador de credenciales", "Couldn't save the session in the Credential Manager"),
+    ("No se pudo leer la sesión del Administrador de credenciales", "Couldn't read the session from the Credential Manager"),
+    ("No se pudo borrar la sesión del Administrador de credenciales", "Couldn't delete the session from the Credential Manager"),
+    ("No se pudo leer la sesión vieja del Administrador de credenciales", "Couldn't read the old session from the Credential Manager"),
+    ("Cancelaste el inicio de sesión en Microsoft", "You cancelled the Microsoft sign-in"),
+    ("Microsoft rechazó el inicio de sesión: {}", "Microsoft rejected the sign-in: {}"),
+    ("La respuesta de Microsoft no corresponde a este inicio de sesión", "Microsoft's answer doesn't match this sign-in"),
+    ("No hay conexión con Microsoft", "No connection to Microsoft"),
+    ("Microsoft respondió {}: {}", "Microsoft answered {}: {}"),
+    ("No se pudo abrir un puerto local", "Couldn't open a local port"),
+    ("Pasaron 5 minutos sin respuesta del navegador", "5 minutes passed with no answer from the browser"),
+    ("Inicio de sesión cancelado", "Sign-in cancelled"),
+    ("Iniciá sesión con tu cuenta de Microsoft para jugar", "Sign in with your Microsoft account to play"),
+    ("Iniciá sesión con tu cuenta de Microsoft", "Sign in with your Microsoft account"),
+    ("La sesión de Microsoft venció: volvé a iniciar sesión", "The Microsoft session expired: sign in again"),
+    ("Xbox rechazó la cuenta (XErr {})", "Xbox rejected the account (XErr {})"),
+    ("No hay conexión con Xbox Live", "No connection to Xbox Live"),
+    ("Xbox Live respondió {}", "Xbox Live answered {}"),
+    ("No hay conexión con Minecraft Services", "No connection to Minecraft Services"),
+    ("Minecraft Services pidió esperar un rato (demasiados intentos)", "Minecraft Services asked to wait a while (too many attempts)"),
+    ("Minecraft Services respondió {}", "Minecraft Services answered {}"),
+    ("Mojang todavía no aprobó a Quark para usar la API de Minecraft", "Mojang hasn't approved Quark to use the Minecraft API yet"),
+    ("La cuenta {} no tiene Minecraft: Java Edition", "The account {} doesn't own Minecraft: Java Edition"),
+    ("No existe esa cuenta", "That account doesn't exist"),
+    // Perfiles y ajustes
+    ("El cargador «{}» todavía no está disponible", "The «{}» loader isn't available yet"),
+    ("Origen de Java desconocido: {}", "Unknown Java source: {}"),
+    ("No hay un Java que funcione en «{}» (tiene que ser la ruta a java.exe)", "There's no working Java at «{}» (it has to be the path to java.exe)"),
+    ("Perfil de Java desconocido: {}", "Unknown Java preset: {}"),
+    ("Ajustes inválidos: {}", "Invalid settings: {}"),
+    ("Ajustes inválidos", "Invalid settings"),
+    ("Ajuste desconocido: {}", "Unknown setting: {}"),
+    ("Opción desconocida: {}", "Unknown option: {}"),
+    ("Idioma desconocido: {}", "Unknown language: {}"),
+    ("Icono inválido", "Invalid icon"),
+    ("Id inválido", "Invalid id"),
+    ("Link inválido", "Invalid link"),
+    ("Volvé a elegir el archivo del modpack", "Pick the modpack file again"),
+    ("Imagen dañada", "Damaged image"),
+    ("El archivo está dañado", "The file is damaged"),
+    ("La imagen pesa más de 20 MB", "The image is over 20 MB"),
+    ("El perfil está en uso: cerrá el juego primero", "The profile is in use: close the game first"),
+    ("Ese perfil ya está instalando o jugando", "That profile is already installing or playing"),
+    ("Esperá a que termine lo que se está instalando o jugando.", "Wait until what's installing or playing finishes."),
+    ("No existe el perfil «{}»", "The profile «{}» doesn't exist"),
+    ("El perfil necesita un nombre", "The profile needs a name"),
+    ("El modpack «{}» no terminó de instalarse. Borralo y volvé a instalarlo desde Nuevo perfil.", "The modpack «{}» didn't finish installing. Delete it and install it again from New profile."),
+    ("Id de perfil inválido", "Invalid profile id"),
+    ("No se pudo borrar {}", "Couldn't delete {}"),
+    ("«{}» no es un argumento de Java (tienen que empezar con -)", "«{}» isn't a Java argument (they have to start with -)"),
+    ("«{}» lo arma Quark: no se puede cambiar", "«{}» is set by Quark: it can't be changed"),
+    // Instalación, Java y cargadores
+    ("No se pudo bajar {}", "Couldn't download {}"),
+    ("SHA-1 distinto ({} en vez de {})", "SHA-1 mismatch ({} instead of {})"),
+    ("No se pudo leer la lista de versiones de Mojang", "Couldn't read Mojang's version list"),
+    ("Mojang no tiene la versión {}", "Mojang doesn't have version {}"),
+    ("Manifest de Mojang sin versiones", "Mojang manifest without versions"),
+    ("La versión no trae assetIndex", "The version has no assetIndex"),
+    ("La versión no trae el jar del cliente", "The version has no client jar"),
+    ("El perfil no tiene versión de Fabric", "The profile has no Fabric version"),
+    ("No se pudo bajar Fabric {}: {}", "Couldn't download Fabric {}: {}"),
+    ("Fabric todavía no soporta Minecraft {}", "Fabric doesn't support Minecraft {} yet"),
+    ("El perfil no tiene versión de NeoForge", "The profile has no NeoForge version"),
+    ("No se pudo bajar NeoForge {}: {}", "Couldn't download NeoForge {}: {}"),
+    ("No se pudo leer la lista de versiones de NeoForge", "Couldn't read NeoForge's version list"),
+    ("NeoForge no está disponible para Minecraft {}", "NeoForge isn't available for Minecraft {}"),
+    ("El instalador de NeoForge no trae {}", "The NeoForge installer doesn't include {}"),
+    ("{} no tiene clase principal", "{} has no main class"),
+    ("Coordenada inválida: {}", "Invalid coordinate: {}"),
+    ("El instalador de NeoForge usa un dato desconocido: {}", "The NeoForge installer uses an unknown value: {}"),
+    ("No se pudo correr Java ({})", "Couldn't run Java ({})"),
+    ("Falló la instalación de NeoForge {} (paso {}):\n{}", "NeoForge {} failed to install (step {}):\n{}"),
+    ("NeoForge no generó {}", "NeoForge didn't produce {}"),
+    ("NeoForge generó {} distinto de lo esperado", "NeoForge produced {} different from what was expected"),
+    ("Minecraft {} necesita Java {} o más nuevo, y el perfil usa Java {}. Cambialo en Ajustes → Java.", "Minecraft {} needs Java {} or newer, and the profile uses Java {}. Change it in Settings → Java."),
+    ("No hay un Java {} o más nuevo instalado en la PC. Instalá uno o elegí otra distribución en Ajustes → Java y memoria.", "There's no Java {} or newer installed on this PC. Install one or pick another distribution in Settings → Java and memory."),
+    ("Elegí qué Java de la PC usar en Ajustes → Java.", "Pick which Java on this PC to use in Settings → Java."),
+    ("No se encontró Java en {}. Elegí otro en Ajustes → Java.", "No Java found at {}. Pick another in Settings → Java."),
+    ("Mojang no publica el Java «{}» para Windows x64", "Mojang doesn't publish the «{}» Java for Windows x64"),
+    ("Manifest de Java sin archivos", "Java manifest without files"),
+    ("{} no publica Java {} para Windows x64", "{} doesn't publish Java {} for Windows x64"),
+    ("Quark no baja Java de «{}»", "Quark doesn't download Java from «{}»"),
+    ("No se pudo consultar {}: {}", "Couldn't reach {}: {}"),
+    ("El Java bajado de {} no coincide con su suma SHA-256: se borró. Probá de nuevo.", "The Java downloaded from {} doesn't match its SHA-256 sum: it was deleted. Try again."),
+    ("El zip de {} no trae bin\\java.exe", "The {} zip doesn't include bin\\java.exe"),
+    ("No se pudo abrir Java ({}): {}", "Couldn't open Java ({}): {}"),
+    ("Todavía no hay ninguna versión de Minecraft descargada", "No Minecraft version is downloaded yet"),
+    ("Icono no disponible en esta versión", "Icon not available in this version"),
+    ("El perfil no tiene imagen propia", "The profile has no image of its own"),
+    ("No se pudo leer la imagen (PNG o JPG)", "Couldn't read the image (PNG or JPG)"),
+    ("No se pudo guardar la imagen", "Couldn't save the image"),
+    ("Nombre inválido", "Invalid name"),
+    ("No existe la captura", "The screenshot doesn't exist"),
+    ("No se pudo leer la captura", "Couldn't read the screenshot"),
+    // Compatibilidad entre mods (Fabric)
+    ("necesita Fabric Loader {} (el perfil tiene {})", "needs Fabric Loader {} (the profile has {})"),
+    ("necesita otra versión de {} ({})", "needs another version of {} ({})"),
+    ("{} necesita otra versión ({})", "{} needs another version ({})"),
+    ("{} no anda con esta versión", "{} doesn't work with this version"),
+    ("no anda con {}", "doesn't work with {}"),
+    // Modrinth, contenido y modpacks
+    ("Los mods necesitan un perfil con Fabric o NeoForge", "Mods need a profile with Fabric or NeoForge"),
+    ("Los shaders necesitan un perfil con Fabric o NeoForge (y el mod Iris)", "Shaders need a profile with Fabric or NeoForge (and the Iris mod)"),
+    ("Tipo de contenido no soportado: {}", "Unsupported content type: {}"),
+    ("No hay conexión con Modrinth", "No connection to Modrinth"),
+    ("Modrinth no encontró ese proyecto", "Modrinth didn't find that project"),
+    ("Modrinth está recibiendo demasiados pedidos: probá en un rato", "Modrinth is getting too many requests: try again in a while"),
+    ("Modrinth respondió {}", "Modrinth answered {}"),
+    ("Nombre de archivo inválido: {}", "Invalid file name: {}"),
+    ("No está instalado", "It isn't installed"),
+    ("Tipo sin carpeta", "Type without a folder"),
+    ("No se pudo renombrar {}", "Couldn't rename {}"),
+    ("No hay una versión para Minecraft {} con {}", "There's no version for Minecraft {} with {}"),
+    ("La versión no trae archivos", "The version has no files"),
+    ("Quark todavía no instala contenido de tipo «{}»", "Quark doesn't install «{}» content yet"),
+    ("Esa versión es de otro proyecto", "That version belongs to another project"),
+    ("No se pudo reemplazar {}", "Couldn't replace {}"),
+    ("ID de proyecto inválido", "Invalid project ID"),
+    ("Ícono ilegible: {}", "Unreadable icon: {}"),
+    ("Origen no permitido", "Source not allowed"),
+    ("Ícono demasiado grande", "Icon too large"),
+    ("Ese proyecto de Modrinth no es un modpack", "That Modrinth project isn't a modpack"),
+    ("No se pudo leer el modpack bajado", "Couldn't read the downloaded modpack"),
+    ("El modpack pesa más de 300 MB", "The modpack is over 300 MB"),
+    ("Ruta inválida en el modpack: {}", "Invalid path in the modpack: {}"),
+    ("El archivo no es un modpack válido (.mrpack)", "The file isn't a valid modpack (.mrpack)"),
+    ("El archivo no es un modpack de Modrinth (falta modrinth.index.json)", "The file isn't a Modrinth modpack (modrinth.index.json is missing)"),
+    ("Un archivo del modpack no tiene SHA-1", "A modpack file has no SHA-1"),
+    ("El modpack pide bajar {} de un sitio no permitido", "The modpack asks to download {} from a site that isn't allowed"),
+    ("El modpack no dice qué versión de Minecraft usa", "The modpack doesn't say which Minecraft version it uses"),
+    ("No se pudo escribir {}", "Couldn't write {}"),
+    ("Este modpack necesita {}: Quark todavía no lo soporta", "This modpack needs {}: Quark doesn't support it yet"),
+    // Aspectos (skins)
+    ("Identificador inválido", "Invalid identifier"),
+    ("La skin pesa más de 256 KB: no parece una skin de Minecraft", "The skin is over 256 KB: it doesn't look like a Minecraft skin"),
+    ("La skin tiene que ser un PNG", "The skin has to be a PNG"),
+    ("El PNG está dañado", "The PNG is damaged"),
+    ("Una skin mide 64×64 (o 64×32 las viejas) y esta mide {}×{}", "A skin is 64×64 (or 64×32 for old ones) and this one is {}×{}"),
+    ("Modelo de brazos desconocido: {}", "Unknown arm model: {}"),
+    ("El aspecto necesita un nombre", "The aspect needs a name"),
+    ("Ese aspecto ya no existe", "That aspect no longer exists"),
+    ("Textura fuera de textures.minecraft.net", "Texture outside textures.minecraft.net"),
+    ("Mojang limita los cambios seguidos: probá de nuevo en un minuto.", "Mojang limits changes in a row: try again in a minute."),
+    ("La sesión de Minecraft venció: volvé a abrir Tu personaje.", "The Minecraft session expired: open Your character again."),
+    ("Minecraft Services respondió {}{}", "Minecraft Services answered {}{}"),
+    ("La cuenta no tiene skin", "The account has no skin"),
+    ("Falta el PNG de la skin", "The skin PNG is missing"),
+    ("La skin quedó puesta, pero la capa no se pudo cambiar: {}", "The skin is on, but the cape couldn't be changed: {}"),
+    // Al jugar
+    ("El mod «{}» no pudo cargar: suele pasar cuando choca con otro mod que toca lo mismo. Desactivalo (o el otro) en Contenido; en el registro está el detalle.",
+     "The mod «{}» couldn't load: it usually happens when it clashes with another mod that touches the same thing. Disable it (or the other one) in Content; the log has the details."),
+    ("Java no arrancó por los argumentos del perfil. En el registro dice cuál: corregilo en Ajustes → Java, o volvé al arranque Equilibrado sin argumentos propios.",
+     "Java didn't start because of the profile's arguments. The log says which one: fix it in Settings → Java, or go back to the Balanced preset without custom arguments."),
+    ("Fabric encontró mods incompatibles entre sí o con esta versión de Minecraft. En el registro dice cuál cambiar: elegí otra versión desde Contenido.",
+     "Fabric found mods that are incompatible with each other or with this Minecraft version. The log says which to change: pick another version from Content."),
+    ("Minecraft se cerró con un error (código {}). Mirá el registro.", "Minecraft closed with an error (code {}). Check the log."),
+    // Registro ([Quark] …)
+    ("[Quark] Minecraft {} · {} MB de RAM{} · {}", "[Quark] Minecraft {} · {} MB of RAM{} · {}"),
+    ("[Quark] Arranque de Java «{}»{}: {}", "[Quark] Java launch preset «{}»{}: {}"),
+    ("[Quark] Cerrando el juego…", "[Quark] Closing the game…"),
+    ("[Quark] El juego se cerró (código {})", "[Quark] The game closed (code {})"),
+    ("[Quark] {}", "[Quark] {}"),
+    ("cuenta {}", "account {}"),
+    ("sin cuenta (modo desarrollo): {}", "no account (development mode): {}"),
+    ("sin cuenta (modo desarrollo)", "no account (development mode)"),
+    (" (general)", " (general)"),
+];
+
+struct Entry {
+    re: Regex,
+    en: &'static str,
+}
+
+/// Cada plantilla en español se vuelve una regex anclada: los `{}` capturan (el último, todo lo que sigue).
+fn entries() -> &'static [Entry] {
+    static E: OnceLock<Vec<Entry>> = OnceLock::new();
+    E.get_or_init(|| {
+        let mut v: Vec<(&str, &str)> = TABLE.to_vec();
+        // Las más largas primero: una plantilla corta no tiene que ganarle a una más específica.
+        v.sort_by_key(|(es, _)| std::cmp::Reverse(es.len()));
+        v.into_iter()
+            .map(|(es, en)| {
+                let parts: Vec<&str> = es.split("{}").collect();
+                let mut pat = String::from("(?s)^");
+                for (i, p) in parts.iter().enumerate() {
+                    pat.push_str(&regex::escape(p));
+                    if i + 1 < parts.len() {
+                        pat.push_str(if i + 2 == parts.len() && parts[i + 1].is_empty() { "(.*)" } else { "(.*?)" });
+                    }
+                }
+                pat.push('$');
+                Entry { re: Regex::new(&pat).expect("plantilla de i18n"), en }
+            })
+            .collect()
+    })
+}
+
+fn translate_full(s: &str, depth: u8) -> Option<String> {
+    for e in entries() {
+        if let Some(c) = e.re.captures(s) {
+            let mut out = String::new();
+            let mut groups = c.iter().skip(1);
+            for (i, piece) in e.en.split("{}").enumerate() {
+                if i > 0 {
+                    let g = groups.next().flatten().map(|m| m.as_str()).unwrap_or_default();
+                    out.push_str(&translate(g, depth + 1));
+                }
+                out.push_str(piece);
+            }
+            return Some(out);
+        }
+    }
+    None
+}
+
+fn translate(s: &str, depth: u8) -> String {
+    if s.is_empty() || depth > 4 {
+        return s.to_string();
+    }
+    if let Some(t) = translate_full(s, depth) {
+        return t;
+    }
+    // Cadena de contexto de anyhow ("contexto: causa"): traducir cada tramo que se pueda.
+    if let Some((head, tail)) = s.split_once(": ") {
+        if let Some(t) = translate_full(head, depth) {
+            return format!("{t}: {}", translate(tail, depth + 1));
+        }
+    }
+    s.to_string()
+}
+
+/// Un mensaje del backend (en español) en el idioma elegido.
+pub fn localize(s: &str) -> String {
+    if is_english() { translate(s, 0) } else { s.to_string() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,10 +291,22 @@ mod tests {
     }
 
     #[test]
-    fn tr_elige_por_idioma() {
-        set("en");
-        assert_eq!(tr("Hola", "Hello"), "Hello");
-        set("es");
-        assert_eq!(tr("Hola", "Hello"), "Hola");
+    fn tabla_traduce_con_partes_variables() {
+        assert_eq!(translate("Mojang no tiene la versión 1.21.10", 0), "Mojang doesn't have version 1.21.10");
+        assert_eq!(
+            translate("No se pudo bajar NeoForge 21.1.268: No hay conexión con Modrinth", 0),
+            "Couldn't download NeoForge 21.1.268: No connection to Modrinth"
+        );
+        assert_eq!(
+            translate("No hay conexión con Modrinth: error sending request", 0),
+            "No connection to Modrinth: error sending request"
+        );
+        assert_eq!(translate("[Quark] El juego se cerró (código 1)", 0), "[Quark] The game closed (code 1)");
+        assert_eq!(translate("Un texto que no está", 0), "Un texto que no está");
+    }
+
+    #[test]
+    fn todas_las_plantillas_compilan() {
+        assert_eq!(entries().len(), TABLE.len());
     }
 }

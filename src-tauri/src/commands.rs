@@ -13,8 +13,13 @@ use crate::{AppState, Running};
 type Res<T> = Result<T, String>;
 
 fn err(e: anyhow::Error) -> String {
-    // Toda la cadena de contexto, en una línea.
-    format!("{e:#}")
+    // Toda la cadena de contexto, en una línea, en el idioma elegido.
+    crate::i18n::localize(&format!("{e:#}"))
+}
+
+/// Un mensaje armado acá (en español) en el idioma elegido.
+fn loc(s: String) -> String {
+    crate::i18n::localize(&s)
 }
 
 const LOG_LIMIT: usize = 4000;
@@ -96,7 +101,7 @@ pub async fn create_profile(state: State<'_, AppState>, name: String, mc_version
         "vanilla" => None,
         "fabric" => Some(fabric::latest_loader(&state.http, &mc_version).await.map_err(err)?),
         "neoforge" => Some(crate::mc::neoforge::latest(&state.http, &mc_version).await.map_err(err)?),
-        other => return Err(format!("El cargador «{other}» todavía no está disponible")),
+        other => return Err(loc(format!("El cargador «{other}» todavía no está disponible"))),
     };
     profiles::create(&state.paths, &name, &mc_version, &loader, loader_version).map_err(err)
 }
@@ -126,7 +131,7 @@ pub fn update_profile(
     }
     if let Some(s) = java_source {
         if !crate::mc::jdks::SOURCES.contains(&s.as_str()) {
-            return Err(format!("Origen de Java desconocido: {s}"));
+            return Err(loc(format!("Origen de Java desconocido: {s}")));
         }
         p.java_source = s;
     }
@@ -136,13 +141,13 @@ pub fn update_profile(
     if let Some(path) = java_path {
         let path = path.trim().trim_matches('"').to_string();
         if crate::mc::jdks::inspect(std::path::Path::new(&path)).is_none() {
-            return Err(format!("No hay un Java que funcione en «{path}» (tiene que ser la ruta a java.exe)"));
+            return Err(loc(format!("No hay un Java que funcione en «{path}» (tiene que ser la ruta a java.exe)")));
         }
         p.java_path = Some(path);
     }
     if let Some(j) = java_preset {
         if !crate::mc::launch::JAVA_PRESETS.contains(&j.as_str()) {
-            return Err(format!("Perfil de Java desconocido: {j}"));
+            return Err(loc(format!("Perfil de Java desconocido: {j}")));
         }
         p.java_preset = j;
     }
@@ -174,30 +179,30 @@ pub fn settings_get(state: State<AppState>) -> crate::settings::Settings {
 pub fn settings_set(state: State<AppState>, patch: serde_json::Value) -> Res<crate::settings::Settings> {
     use crate::settings::{ON_LAUNCH, Settings};
     let mut cur = serde_json::to_value(state.settings.lock().unwrap().clone()).map_err(|e| e.to_string())?;
-    let Some(obj) = patch.as_object() else { return Err("Ajustes inválidos".into()) };
+    let Some(obj) = patch.as_object() else { return Err(loc("Ajustes inválidos".into())) };
     for (k, v) in obj {
         if cur.get(k).is_none() {
-            return Err(format!("Ajuste desconocido: {k}"));
+            return Err(loc(format!("Ajuste desconocido: {k}")));
         }
         cur[k] = v.clone();
     }
     let mut s: Settings = serde_json::from_value(cur).map_err(|e| format!("Ajustes inválidos: {e}"))?;
     s.ram_mb = s.ram_mb.clamp(1024, 32768);
     if !crate::mc::jdks::SOURCES.contains(&s.java_source.as_str()) {
-        return Err(format!("Origen de Java desconocido: {}", s.java_source));
+        return Err(loc(format!("Origen de Java desconocido: {}", s.java_source)));
     }
     if !crate::mc::launch::JAVA_PRESETS.contains(&s.java_preset.as_str()) {
-        return Err(format!("Perfil de Java desconocido: {}", s.java_preset));
+        return Err(loc(format!("Perfil de Java desconocido: {}", s.java_preset)));
     }
     s.java_args = s.java_args.replace(['\r', '\n'], " ").trim().to_string();
     crate::mc::launch::check_args(&s.java_args)?;
     if !ON_LAUNCH.contains(&s.on_launch.as_str()) {
-        return Err(format!("Opción desconocida: {}", s.on_launch));
+        return Err(loc(format!("Opción desconocida: {}", s.on_launch)));
     }
     s.accent_hue = s.accent_hue.map(|h| h % 360);
     if let Some(l) = &s.language {
         if l != "es" && l != "en" {
-            return Err(format!("Idioma desconocido: {l}"));
+            return Err(loc(format!("Idioma desconocido: {l}")));
         }
     }
     crate::settings::save(&state.paths.root, &s).map_err(err)?;
@@ -271,7 +276,7 @@ pub fn set_profile_icon(state: State<AppState>, id: String, icon: Option<String>
             Some(icons::random_mc(&state.paths, &used))
         }
         Some(s) if s.strip_prefix("mc:").is_some_and(|n| icons::MC_ICONS.contains(&n)) => Some(s.to_string()),
-        Some(_) => return Err("Icono inválido".into()),
+        Some(_) => return Err(loc("Icono inválido".into())),
     };
     profiles::save(&state.paths, &p).map_err(err)?;
     Ok(p)
@@ -283,7 +288,7 @@ pub async fn upload_profile_icon(state: State<'_, AppState>, id: String, data: S
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "Imagen dañada".to_string())?;
     if bytes.len() > 20 * 1024 * 1024 {
-        return Err("La imagen pesa más de 20 MB".into());
+        return Err(loc("La imagen pesa más de 20 MB".into()));
     }
     let paths = state.paths.clone();
     tokio::task::spawn_blocking(move || {
@@ -302,7 +307,7 @@ pub async fn upload_profile_icon(state: State<'_, AppState>, id: String, data: S
 #[tauri::command]
 pub fn delete_profile(state: State<AppState>, id: String) -> Res<()> {
     if state.busy.lock().unwrap().contains(&id) {
-        return Err("El perfil está en uso: cerrá el juego primero".into());
+        return Err(loc("El perfil está en uso: cerrá el juego primero".into()));
     }
     state.logs.lock().unwrap().remove(&id);
     profiles::delete(&state.paths, &id).map_err(err)
@@ -346,11 +351,14 @@ pub fn stop_profile(state: State<AppState>, id: String) -> Res<()> {
 // Instalar y lanzar (en segundo plano; el estado llega por eventos)
 // ---------------------------------------------------------------------------
 
-fn emit_state(app: &AppHandle, s: GameState) {
+fn emit_state(app: &AppHandle, mut s: GameState) {
+    s.error = s.error.map(|e| crate::i18n::localize(&e));
     let _ = app.emit("game-state", s);
 }
 
 fn push_log(app: &AppHandle, id: &str, line: String) {
+    // Las líneas que arma Quark van en el idioma elegido; las del juego, como vienen.
+    let line = if line.starts_with("[Quark]") { crate::i18n::localize(&line) } else { line };
     let state = app.state::<AppState>();
     {
         let mut logs = state.logs.lock().unwrap();
@@ -366,7 +374,7 @@ fn push_log(app: &AppHandle, id: &str, line: String) {
 /// Toma el perfil para una tarea; falla si ya está ocupado.
 fn claim(state: &AppState, id: &str) -> Res<()> {
     if !state.busy.lock().unwrap().insert(id.to_string()) {
-        return Err("Ese perfil ya está instalando o jugando".into());
+        return Err(loc("Ese perfil ya está instalando o jugando".into()));
     }
     Ok(())
 }
@@ -417,7 +425,7 @@ pub async fn install_profile(app: AppHandle, state: State<'_, AppState>, id: Str
 }
 
 fn err_ref(e: &anyhow::Error) -> String {
-    format!("{e:#}")
+    crate::i18n::localize(&format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -428,7 +436,7 @@ pub async fn launch_profile(app: AppHandle, state: State<'_, AppState>, id: Stri
     let (auth, note) = match resolve_auth(&state).await {
         Ok(Some(a)) => (a, None),
         Ok(None) if dev => (launch::Auth::offline_dev("Player"), Some("sin cuenta (modo desarrollo)".to_string())),
-        Ok(None) => return Err("Iniciá sesión con tu cuenta de Microsoft para jugar".into()),
+        Ok(None) => return Err(loc("Iniciá sesión con tu cuenta de Microsoft para jugar".into())),
         Err(e) if dev => (launch::Auth::offline_dev("Player"), Some(format!("sin cuenta (modo desarrollo): {}", err_ref(&e)))),
         Err(e) => return Err(err_ref(&e)),
     };
@@ -603,7 +611,7 @@ pub async fn storage_clear_cache(state: State<'_, AppState>) -> Res<u64> {
     let paths = state.paths.clone();
     let settings = state.settings.lock().unwrap().clone();
     if !state.busy.lock().unwrap().is_empty() || !state.running.lock().unwrap().is_empty() {
-        return Err("Esperá a que termine lo que se está instalando o jugando.".into());
+        return Err(loc("Esperá a que termine lo que se está instalando o jugando.".into()));
     }
     tokio::task::spawn_blocking(move || {
         let profiles: Vec<profiles::Profile> = profiles::list(&paths).iter().map(|p| crate::settings::effective(p, &settings)).collect();
@@ -783,7 +791,7 @@ async fn aspects_view(state: &AppState, account_id: &str) -> AspectsView {
             in_use: None,
             capes: crate::skins::cached_capes(root, account_id),
             online: false,
-            error: Some(format!("{e:#}")),
+            error: Some(crate::i18n::localize(&format!("{e:#}"))),
         },
     }
 }
@@ -791,7 +799,7 @@ async fn aspects_view(state: &AppState, account_id: &str) -> AspectsView {
 fn decode_png(data: &str) -> Result<Vec<u8>, String> {
     use base64::Engine;
     if data.len() > 400 * 1024 {
-        return Err("La skin pesa más de 256 KB: no parece una skin de Minecraft".into());
+        return Err(loc("La skin pesa más de 256 KB: no parece una skin de Minecraft".into()));
     }
     base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "Imagen dañada".to_string())
 }
@@ -800,7 +808,7 @@ fn known_account(state: &AppState, id: &str) -> Res<()> {
     if accounts::load(&state.paths.root).accounts.iter().any(|a| a.id == id) {
         Ok(())
     } else {
-        Err("No existe esa cuenta".into())
+        Err(loc("No existe esa cuenta".into()))
     }
 }
 
@@ -900,7 +908,7 @@ pub fn account_cancel(state: State<AppState>) {
 pub fn account_switch(state: State<AppState>, id: String) -> Res<AccountsView> {
     let mut f = accounts::load(&state.paths.root);
     if !f.accounts.iter().any(|a| a.id == id) {
-        return Err("No existe esa cuenta".into());
+        return Err(loc("No existe esa cuenta".into()));
     }
     f.active = Some(id);
     accounts::save(&state.paths.root, &f).map_err(err)?;
@@ -1007,7 +1015,7 @@ pub async fn content_check_updates(state: State<'_, AppState>, profile_id: Strin
 #[tauri::command]
 pub fn open_modrinth(project_id: String) -> Res<()> {
     if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err("Id inválido".into());
+        return Err(loc("Id inválido".into()));
     }
     open::that_detached(format!("https://modrinth.com/project/{project_id}")).map_err(|e| e.to_string())
 }
@@ -1050,7 +1058,7 @@ const MAX_PACK_BYTES: usize = 300 * 1024 * 1024;
 fn decode_pack(data: &str) -> Res<Vec<u8>> {
     use base64::Engine;
     if data.len() > MAX_PACK_BYTES / 3 * 4 + 4 {
-        return Err("El modpack pesa más de 300 MB".into());
+        return Err(loc("El modpack pesa más de 300 MB".into()));
     }
     base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "El archivo está dañado".to_string())
 }
@@ -1118,7 +1126,7 @@ pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source:
         PackSource::File { token } => {
             let bytes = match state.pack_file.lock().unwrap().as_ref() {
                 Some((t, b)) if *t == token => b.clone(),
-                _ => return Err("Volvé a elegir el archivo del modpack".into()),
+                _ => return Err(loc("Volvé a elegir el archivo del modpack".into())),
             };
             (bytes, None, None, profiles::PackRef { source: "file".into(), project_id: None, version_id: None })
         }
@@ -1161,7 +1169,7 @@ pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source:
 pub fn open_url(url: String) -> Res<()> {
     let ok = url::Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
     if !ok {
-        return Err("Link inválido".into());
+        return Err(loc("Link inválido".into()));
     }
     open::that_detached(url).map_err(|e| e.to_string())
 }
