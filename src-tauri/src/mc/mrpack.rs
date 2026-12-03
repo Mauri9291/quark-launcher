@@ -201,6 +201,10 @@ pub fn create_profile(paths: &Paths, index: &PackIndex, title: Option<String>, p
     let mut p = profiles::create(paths, &name, &index.deps.minecraft, &index.deps.loader, index.deps.loader_version.clone())?;
     let mods = index.files.iter().filter(|f| f.path.starts_with("mods/")).count();
     p.ram_mb = suggested_ram(mods);
+    // Lo que el pack trae preconfigurado queda propio (la memoria: la que pide por sus mods);
+    // lo que no define (Java) usa lo general.
+    p.mem_global = false;
+    p.java_global = true;
     p.pack = Some(pack);
     p.pack_pending = true;
     profiles::save(paths, &p)?;
@@ -436,6 +440,8 @@ mod install_tests {
         assert!(saved.pack_pending);
         assert!(!saved.installed);
         assert!(profiles::ensure_ready(&saved).is_err());
+        // Modpack nuevo: memoria propia (la del pack), Java general.
+        assert!(!saved.mem_global && saved.java_global);
         let _ = std::fs::remove_dir_all(&paths.root);
     }
 

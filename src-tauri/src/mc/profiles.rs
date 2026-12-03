@@ -28,6 +28,13 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pack_pending: bool,
     pub ram_mb: u32,
+    /// Usa la memoria de los ajustes generales (en vez de `ram_mb`). Perfiles de antes: no.
+    #[serde(default)]
+    pub mem_global: bool,
+    /// Usa el Java de los ajustes generales (distribución, perfil de arranque y argumentos;
+    /// la versión es siempre la que pide Minecraft). Perfiles de antes: no.
+    #[serde(default)]
+    pub java_global: bool,
     /// Perfil de arranque de Java: basic · balanced · optimized (ver `launch::JAVA_PRESETS`).
     #[serde(default = "default_preset")]
     pub java_preset: String,
@@ -184,6 +191,8 @@ pub fn create(paths: &Paths, name: &str, mc_version: &str, loader: &str, loader_
         pack: None,
         pack_pending: false,
         ram_mb: 4096,
+        mem_global: true,
+        java_global: true,
         java_preset: default_preset(),
         java_args: String::new(),
         java_source: default_source(),
@@ -226,7 +235,7 @@ mod tests {
     fn perfil_comun_esta_listo() {
         let p = Profile {
             id: "x".into(), name: "x".into(), mc_version: "1.21.10".into(), loader: "vanilla".into(), loader_version: None,
-            hue: 0, icon: None, pack: None, pack_pending: false, ram_mb: 4096, java_preset: "balanced".into(), java_args: String::new(), java_source: "mojang".into(), java_major: None, java_path: None, created_at: 0, last_played: None, played_secs: 0, installed: true,
+            hue: 0, icon: None, pack: None, pack_pending: false, ram_mb: 4096, mem_global: false, java_global: false, java_preset: "balanced".into(), java_args: String::new(), java_source: "mojang".into(), java_major: None, java_path: None, created_at: 0, last_played: None, played_secs: 0, installed: true,
         };
         assert!(ensure_ready(&p).is_ok());
     }

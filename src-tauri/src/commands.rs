@@ -114,8 +114,16 @@ pub fn update_profile(
     // 0 = la que pide la versión de Minecraft
     java_major: Option<u32>,
     java_path: Option<String>,
+    mem_global: Option<bool>,
+    java_global: Option<bool>,
 ) -> Res<profiles::Profile> {
     let mut p = profiles::get(&state.paths, &id).map_err(err)?;
+    if let Some(g) = mem_global {
+        p.mem_global = g;
+    }
+    if let Some(g) = java_global {
+        p.java_global = g;
+    }
     if let Some(s) = java_source {
         if !crate::mc::jdks::SOURCES.contains(&s.as_str()) {
             return Err(format!("Origen de Java desconocido: {s}"));
@@ -154,6 +162,47 @@ pub fn update_profile(
     }
     profiles::save(&state.paths, &p).map_err(err)?;
     Ok(p)
+}
+
+#[tauri::command]
+pub fn settings_get(state: State<AppState>) -> crate::settings::Settings {
+    state.settings.lock().unwrap().clone()
+}
+
+/// Cambia los ajustes generales que vengan en `patch` (mismos nombres que `Settings`, camelCase).
+#[tauri::command]
+pub fn settings_set(state: State<AppState>, patch: serde_json::Value) -> Res<crate::settings::Settings> {
+    use crate::settings::{ON_LAUNCH, Settings};
+    let mut cur = serde_json::to_value(state.settings.lock().unwrap().clone()).map_err(|e| e.to_string())?;
+    let Some(obj) = patch.as_object() else { return Err("Ajustes inválidos".into()) };
+    for (k, v) in obj {
+        if cur.get(k).is_none() {
+            return Err(format!("Ajuste desconocido: {k}"));
+        }
+        cur[k] = v.clone();
+    }
+    let mut s: Settings = serde_json::from_value(cur).map_err(|e| format!("Ajustes inválidos: {e}"))?;
+    s.ram_mb = s.ram_mb.clamp(1024, 32768);
+    if !crate::mc::jdks::SOURCES.contains(&s.java_source.as_str()) {
+        return Err(format!("Origen de Java desconocido: {}", s.java_source));
+    }
+    if !crate::mc::launch::JAVA_PRESETS.contains(&s.java_preset.as_str()) {
+        return Err(format!("Perfil de Java desconocido: {}", s.java_preset));
+    }
+    s.java_args = s.java_args.replace(['\r', '\n'], " ").trim().to_string();
+    crate::mc::launch::check_args(&s.java_args)?;
+    if !ON_LAUNCH.contains(&s.on_launch.as_str()) {
+        return Err(format!("Opción desconocida: {}", s.on_launch));
+    }
+    s.accent_hue = s.accent_hue.map(|h| h % 360);
+    if let Some(l) = &s.language {
+        if l != "es" && l != "en" {
+            return Err(format!("Idioma desconocido: {l}"));
+        }
+    }
+    crate::settings::save(&state.paths.root, &s).map_err(err)?;
+    *state.settings.lock().unwrap() = s.clone();
+    Ok(s)
 }
 
 #[derive(serde::Serialize)]
@@ -341,7 +390,9 @@ fn install_emitter(app: &AppHandle) -> install::Emit {
 async fn do_prepare(app: &AppHandle, id: &str) -> anyhow::Result<(profiles::Profile, install::Prepared)> {
     let state = app.state::<AppState>();
     let mut p = profiles::get(&state.paths, id)?;
-    let prep = install::prepare(&state.http, &state.paths, &p, install_emitter(app)).await?;
+    // Se instala con lo general donde el perfil lo hereda (el perfil guardado no cambia).
+    let eff = crate::settings::effective(&p, &state.settings.lock().unwrap());
+    let prep = install::prepare(&state.http, &state.paths, &eff, install_emitter(app)).await?;
     if !p.installed {
         p.installed = true;
         profiles::save(&state.paths, &p)?;
@@ -402,11 +453,14 @@ async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<St
     let (mut profile, prep) = do_prepare(app, id).await?;
 
     emit_state(app, GameState { id: id.into(), state: "launching", code: None, error: None, started_ms: None });
-    let cmd = launch::build(&state.paths, &profile, &prep, &auth);
+    // Lo general se aplica solo para lanzar; lo que se guarda después es el perfil propio.
+    let eff = crate::settings::effective(&profile, &state.settings.lock().unwrap());
+    let cmd = launch::build(&state.paths, &eff, &prep, &auth);
     push_log(app, id, format!("[Quark] Java: {}", cmd.java.display()));
     let who = note.unwrap_or_else(|| format!("cuenta {}", auth.name));
-    push_log(app, id, format!("[Quark] Minecraft {} · {} MB de RAM · {who}", profile.mc_version, profile.ram_mb));
-    push_log(app, id, format!("[Quark] Arranque de Java «{}»: {}", profile.java_preset, launch::java_flags(&profile).join(" ")));
+    let general = |g: bool| if g { " (general)" } else { "" };
+    push_log(app, id, format!("[Quark] Minecraft {} · {} MB de RAM{} · {who}", eff.mc_version, eff.ram_mb, general(eff.mem_global)));
+    push_log(app, id, format!("[Quark] Arranque de Java «{}»{}: {}", eff.java_preset, general(eff.java_global), launch::java_flags(&eff).join(" ")));
 
     let mut child = {
         let mut c = tokio::process::Command::new(&cmd.java);

@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod settings;
 mod auth;
 mod commands;
 pub mod mc;
@@ -25,6 +26,7 @@ pub struct AppState {
     pub manifest: tokio::sync::Mutex<Option<(std::time::Instant, mc::version::Manifest)>>,
     /// Token de Minecraft vigente (solo en memoria).
     pub session: tokio::sync::Mutex<HashMap<String, auth::McSession>>,
+    pub settings: Mutex<settings::Settings>,
     /// Para cancelar un login en curso.
     pub login_cancel: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub modrinth: reqwest::Client,
@@ -119,15 +121,18 @@ pub fn run() {
         .setup(|app| {
             let root = app.path().app_data_dir()?;
             std::fs::create_dir_all(&root)?;
+            let paths = Paths::new(root);
+            let settings = settings::load(&paths.root);
             app.manage(AppState {
                 http: mc::download::client(),
-                paths: Paths::new(root),
+                paths,
                 busy: Mutex::new(HashSet::new()),
                 running: Mutex::new(HashMap::new()),
                 logs: Mutex::new(HashMap::new()),
                 manifest: tokio::sync::Mutex::new(None),
                 session: tokio::sync::Mutex::new(HashMap::new()),
                 login_cancel: Mutex::new(None),
+                settings: Mutex::new(settings),
                 modrinth: mc::modrinth::client(),
                 modrinth_cache: tokio::sync::Mutex::new(Default::default()),
                 pack_file: Mutex::new(None),
@@ -153,6 +158,8 @@ pub fn run() {
             commands::open_game_dir,
             commands::accounts_get,
             commands::account_switch,
+            commands::settings_get,
+            commands::settings_set,
             commands::account_login,
             commands::account_cancel,
             commands::account_refresh,

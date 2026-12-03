@@ -143,6 +143,14 @@ pub async fn prepare(
     let mut java_ready = true;
     let mut chosen_java: Option<PathBuf> = None;
     match profile.java_source.as_str() {
+        "path" if profile.java_path.as_deref().is_none_or(str::is_empty) => {
+            // "Instalado en la PC" sin ruta (heredado de lo general): el más cercano a lo que pide MC.
+            let found = tokio::task::spawn_blocking(jdks::detect).await?;
+            let pick = jdks::nearest(&found, required).ok_or_else(|| {
+                anyhow!("No hay un Java {required} o más nuevo instalado en la PC. Instalá uno o elegí otra distribución en Ajustes → Java y memoria.")
+            })?;
+            chosen_java = Some(PathBuf::from(&pick.path));
+        }
         "path" => {
             let p = profile.java_path.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("Elegí qué Java de la PC usar en Ajustes → Java."))?;
             let found = jdks::inspect(Path::new(p)).ok_or_else(|| anyhow!("No se encontró Java en {p}. Elegí otro en Ajustes → Java."))?;

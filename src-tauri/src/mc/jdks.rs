@@ -240,6 +240,11 @@ pub struct Found {
     pub vendor: String,
 }
 
+/// El Java de la PC que mejor sirve: el de versión más baja que alcance `required`.
+pub fn nearest(found: &[Found], required: u32) -> Option<&Found> {
+    found.iter().filter(|f| f.major >= required).min_by_key(|f| f.major)
+}
+
 /// Lee `release` (JAVA_VERSION, IMPLEMENTOR) de la carpeta de un Java; si no está, corre `java -version`.
 pub fn inspect(exe: &Path) -> Option<Found> {
     let home = exe.parent()?.parent()?;
@@ -321,6 +326,17 @@ pub fn detect() -> Vec<Found> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn nearest_elige_el_menor_que_alcanza() {
+        let f = |m: u32| Found { path: format!("j{m}"), version: m.to_string(), major: m, vendor: String::new() };
+        let all = vec![f(25), f(8), f(21)];
+        assert_eq!(nearest(&all, 21).map(|x| x.major), Some(21));
+        assert_eq!(nearest(&all, 17).map(|x| x.major), Some(21));
+        assert_eq!(nearest(&all, 8).map(|x| x.major), Some(8));
+        assert!(nearest(&all, 26).is_none());
+    }
+
     use super::*;
 
     #[test]
