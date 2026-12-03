@@ -211,11 +211,11 @@ pub fn create(paths: &Paths, name: &str, mc_version: &str, loader: &str, loader_
     Ok(p)
 }
 
-/// Un modpack a medio instalar no se juega ni se "repara" instalando solo Minecraft:
-/// quedaría sin sus mods.
+/// Un modpack (o un perfil importado) a medio instalar no se juega ni se "repara" instalando
+/// solo Minecraft: quedaría sin sus mods.
 pub fn ensure_ready(p: &Profile) -> Result<()> {
     if p.pack_pending {
-        bail!("El modpack «{}» no terminó de instalarse. Borralo y volvé a instalarlo desde Nuevo perfil.", p.name);
+        bail!("«{}» no terminó de instalarse. Borralo y volvé a crearlo desde Nuevo perfil.", p.name);
     }
     Ok(())
 }

@@ -231,6 +231,9 @@ pub fn run() {
             commands::modpack_summary,
             commands::modpack_file_summary,
             commands::modpack_install,
+            commands::import_scan,
+            commands::import_sizes,
+            commands::import_profile,
             commands::open_url,
             commands::open_screenshots_dir,
         ])

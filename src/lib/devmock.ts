@@ -399,6 +399,24 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       })).sort((a, b) => a.start - b.start);
       return { worlds: seed % 4, mods: pid === "survival" ? 51 : seed * 3, resourcePacks: 2, shaderPacks: 1, screenshots: 8, diskBytes: seed * 3.1e8, sessions } as T;
     }
+    case "import_scan": {
+      await new Promise((r) => setTimeout(r, 300));
+      const f = (source: string, name: string, mcVersion: string, loader: string, loaderVersion: string | null, mods: number, worlds: number, days: number) => ({
+        source, name, mcVersion, loader, loaderVersion, gameDir: `C:/mock/${source}/${name}`, icon: null, iconData: null,
+        lastPlayed: Date.now() - days * 86400000, mods, worlds, supported: loader !== "liteloader",
+      });
+      return [
+        f("modrinth", "26.3", "26.3", "fabric", "0.19.5", 60, 7, 2),
+        f("prism", "All the Mods 9", "1.20.1", "forge", "47.2.0", 412, 2, 9),
+        f("curseforge", "Better MC", "1.20.1", "fabric", "0.15.7", 230, 1, 30),
+        f("prism", "Viejo 1.12", "1.12.2", "liteloader", "1.12.2", 12, 3, 400),
+      ] as T;
+    }
+    case "import_sizes":
+      await new Promise((r) => setTimeout(r, 400));
+      return { base: 344e6, worlds: 14.6e9, backups: 1.9e9, screenshots: 318e6, skipped: 5.3e9 } as T;
+    case "import_profile":
+      return invoke<T>("create_profile", { name: String(args.gameDir).split("/").pop(), mcVersion: "1.20.1", loader: "fabric" });
     case "modpack_search": {
       const q = String(args.query ?? "").toLowerCase().trim();
       const f = (args.filters ?? {}) as { loader?: string | null; version?: string | null };

@@ -1291,6 +1291,91 @@ pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source:
     Ok(p)
 }
 
+/// Perfiles de otros launchers instalados en la PC (Prism, Modrinth App, CurseForge).
+#[tauri::command]
+pub async fn import_scan() -> Res<Vec<crate::mc::import::Found>> {
+    tokio::task::spawn_blocking(crate::mc::import::scan).await.map_err(|e| e.to_string())
+}
+
+/// Cuánto pesa cada parte de un perfil de otro launcher (mundos, backups, capturas, el resto).
+#[tauri::command]
+pub async fn import_sizes(game_dir: String) -> Res<crate::mc::import::Sizes> {
+    use crate::mc::import;
+    tokio::task::spawn_blocking(move || {
+        // Solo carpetas de perfiles que encontró el escaneo, no cualquier ruta.
+        if !import::scan().iter().any(|f| f.game_dir == game_dir) {
+            anyhow::bail!("Ese perfil ya no está en el otro launcher");
+        }
+        import::sizes(std::path::Path::new(&game_dir))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(err)
+}
+
+/// Importa uno de los perfiles que devolvió `import_scan` (se busca de nuevo por su carpeta: no
+/// se copia una ruta cualquiera que mande la UI). Crea el perfil y copia la carpeta en segundo
+/// plano (etapa `import`); hasta que termina no se puede jugar. Si falla, se borra.
+#[tauri::command]
+pub async fn import_profile(app: AppHandle, state: State<'_, AppState>, game_dir: String, options: Option<crate::mc::import::Options>) -> Res<profiles::Profile> {
+    let opts = options.unwrap_or_default();
+    use crate::mc::import;
+    let f = tokio::task::spawn_blocking(import::scan)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|f| f.game_dir == game_dir)
+        .ok_or_else(|| loc("Ese perfil ya no está en el otro launcher".into()))?;
+    if !f.supported {
+        return Err(loc(format!("Quark no soporta el cargador «{}»", f.loader)));
+    }
+    let lv = match f.loader.as_str() {
+        "forge" => f.loader_version.as_deref().map(|v| crate::mc::forge::normalize(&f.mc_version, v)),
+        _ => f.loader_version.clone(),
+    };
+    let mut p = profiles::create(&state.paths, &f.name, &f.mc_version, &f.loader, lv).map_err(err)?;
+    p.pack_pending = true;
+    p.ram_mb = mrpack::suggested_ram(f.mods);
+    profiles::save(&state.paths, &p).map_err(err)?;
+    if let Some(icon) = &f.icon {
+        if let Ok(bytes) = std::fs::read(icon) {
+            if crate::mc::icons::save_custom(&state.paths, &p.id, &bytes).is_ok() {
+                p.icon = Some("custom:1".into());
+                let _ = profiles::save(&state.paths, &p);
+            }
+        }
+    }
+    if let Err(e) = claim(&state, &p.id) {
+        let _ = profiles::delete(&state.paths, &p.id);
+        return Err(e);
+    }
+    let id = p.id.clone();
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        emit_state(&app2, GameState { id: id.clone(), state: "installing", code: None, error: None, started_ms: None });
+        let state = app2.state::<AppState>();
+        let (paths, id2, dir, emit) = (state.paths.clone(), id.clone(), std::path::PathBuf::from(&f.game_dir), install_emitter(&app2));
+        let result = tokio::task::spawn_blocking(move || {
+            import::copy(&paths, &id2, &dir, opts, &|progress| emit(install::InstallEvent { id: id2.clone(), stage: "import", progress }))?;
+            let mut p = profiles::get(&paths, &id2)?;
+            p.pack_pending = false;
+            profiles::save(&paths, &p)
+        })
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|r| r);
+        let mut error = result.as_ref().err().map(err_ref);
+        if let Some(e) = error.as_mut() {
+            if profiles::delete(&state.paths, &id).is_err() {
+                e.push_str(" · No se pudo borrar el perfil a medio importar: borralo desde sus ajustes.");
+            }
+        }
+        state.busy.lock().unwrap().remove(&id);
+        emit_state(&app2, GameState { id: id.clone(), state: "stopped", code: None, error, started_ms: None });
+    });
+    Ok(p)
+}
+
 /// Links de las descripciones de Modrinth: siempre en el navegador del sistema.
 #[tauri::command]
 pub fn open_url(url: String) -> Res<()> {

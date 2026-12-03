@@ -3,6 +3,7 @@ pub mod fabric;
 pub mod fabricmeta;
 pub mod forge;
 pub mod icons;
+pub mod import;
 pub mod install;
 pub mod java;
 pub mod jdks;

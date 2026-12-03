@@ -103,7 +103,7 @@ class Store {
     });
     api.on<{ id: string; stage: string; progress: Progress }>("install-progress", (e) => {
       const t = this.tasks[e.id] ?? { state: "installing" };
-      const bytesStage = e.stage === "download" || e.stage === "pack";
+      const bytesStage = e.stage === "download" || e.stage === "pack" || e.stage === "import";
       // Velocidad: promedio suave entre avisos (llegan cada ~150 ms); se reinicia al cambiar de etapa.
       let { speed, sample } = t.stage === e.stage ? t : { speed: undefined, sample: undefined };
       if (bytesStage) {

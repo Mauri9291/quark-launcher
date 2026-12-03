@@ -99,6 +99,24 @@ export interface JavaOptions {
   detected: JavaFound[];
 }
 
+/** Un perfil de otro launcher (Prism, Modrinth App, CurseForge) que se puede importar. */
+export interface ImportFound {
+  source: "prism" | "modrinth" | "curseforge";
+  name: string;
+  mcVersion: string;
+  loader: string;
+  loaderVersion: string | null;
+  gameDir: string;
+  icon: string | null;
+  iconData: string | null;
+  lastPlayed: number | null;
+  mods: number;
+  worlds: number;
+  supported: boolean;
+}
+export interface ImportSizes { base: number; worlds: number; backups: number; screenshots: number; skipped: number }
+export interface ImportOptions { worlds: boolean; backups: boolean; screenshots: boolean }
+
 /** Filtros de la búsqueda de modpacks (Modrinth). */
 export interface PackFilters {
   categories?: string[];
@@ -205,7 +223,7 @@ export interface Progress {
 
 export interface InstallEvent {
   id: string;
-  stage: "meta" | "download" | "loader" | "pack" | "extract" | "done";
+  stage: "meta" | "download" | "loader" | "pack" | "import" | "extract" | "done";
   progress: Progress;
 }
 
@@ -431,6 +449,9 @@ export const api = {
   javaOptions: async (profileId: string) => (await b).invoke<JavaOptions>("java_options", { profileId }),
   openModrinth: async (projectId: string) => (await b).invoke<void>("open_modrinth", { projectId }),
   profileStats: async (profileId: string) => (await b).invoke<ProfileStats>("profile_stats", { profileId }),
+  importScan: async () => (await b).invoke<ImportFound[]>("import_scan"),
+  importSizes: async (gameDir: string) => (await b).invoke<ImportSizes>("import_sizes", { gameDir }),
+  importProfile: async (gameDir: string, options: ImportOptions) => (await b).invoke<Profile>("import_profile", { gameDir, options }),
   modpackSearch: async (query: string, offset = 0, filters: PackFilters = {}) => (await b).invoke<PackPage>("modpack_search", { query, offset, filters }),
   modpackDetail: async (projectId: string) => (await b).invoke<PackDetail>("modpack_detail", { projectId }),
   modpackSummary: async (projectId: string | null, versionId: string) => (await b).invoke<PackSummary>("modpack_summary", { projectId, versionId }),
