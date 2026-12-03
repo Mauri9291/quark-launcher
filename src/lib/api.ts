@@ -29,6 +29,8 @@ export interface Profile {
   createdAt: number;
   lastPlayed: number | null;
   playedSecs: number;
+  /** Fijado arriba en la barra lateral. */
+  pinned?: boolean;
   installed: boolean;
 }
 
@@ -366,7 +368,7 @@ export const api = {
     (await b).invoke<Profile>("create_profile", { name, mcVersion, loader }),
   updateProfile: async (
     id: string,
-    patch: { name?: string; ramMb?: number; hue?: number; javaPreset?: JavaPreset; javaArgs?: string; javaSource?: JavaSource; javaMajor?: number; javaPath?: string; memGlobal?: boolean; javaGlobal?: boolean },
+    patch: { name?: string; ramMb?: number; hue?: number; javaPreset?: JavaPreset; javaArgs?: string; javaSource?: JavaSource; javaMajor?: number; javaPath?: string; memGlobal?: boolean; javaGlobal?: boolean; pinned?: boolean },
   ) =>
     (await b).invoke<Profile>("update_profile", { id, ...patch }),
   aspectsGet: async (accountId: string) => (await b).invoke<AspectsView>("aspects_get", { accountId }),

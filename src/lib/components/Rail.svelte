@@ -3,13 +3,75 @@
   import Face from "./Face.svelte";
   import Icon from "./Icon.svelte";
   import ProfileIcon from "./ProfileIcon.svelte";
+  import { api, type Profile } from "$lib/api";
   import { store } from "$lib/store.svelte";
 
-  // Todos los perfiles, el último jugado primero (los nunca jugados, por creación). Si no entran,
-  // la lista se desplaza; Ajustes queda fijo abajo.
-  const quick = $derived(store.profiles);
+  // Todos los perfiles: los fijados arriba y después el resto, el último jugado primero (los nunca
+  // jugados, por creación). Si no entran, la lista se desplaza; Ajustes queda fijo abajo.
+  const pinned = $derived(store.profiles.filter((p) => p.pinned));
+  const rest = $derived(store.profiles.filter((p) => !p.pinned));
   const at = $derived(store.view.name === "profile" ? store.view.id : null);
+
+  // Clic derecho sobre un perfil: fijar, ajustes, borrar.
+  // El perfil apuntado queda guardado aparte (no se borra al cerrar): así lo que se está
+  // desarmando nunca lee un menú vacío.
+  let menu = $state<{ x: number; y: number } | null>(null);
+  let target = $state<Profile | null>(null);
+  let confirmDel = $state(false);
+  const busy = (id: string) => store.task(id).state !== "stopped";
+  function openMenu(e: MouseEvent, p: Profile) {
+    e.preventDefault();
+    e.stopPropagation();
+    // Que no se salga de la ventana (el menú mide ~200 × 150).
+    target = p;
+    menu = { x: Math.min(e.clientX + 6, innerWidth - 230), y: Math.min(e.clientY, innerHeight - 160) };
+  }
+  async function togglePin(p: Profile) {
+    menu = null;
+    try {
+      await api.updateProfile(p.id, { pinned: !p.pinned });
+      await store.refresh();
+    } catch (e) {
+      store.banner = { kind: "warn", text: String(e) };
+    }
+  }
+  function openSettings(p: Profile) {
+    menu = null;
+    store.open(p.id, "settings");
+  }
+  async function doDelete() {
+    const p = target;
+    if (!p) return;
+    confirmDel = false;
+    try {
+      await api.deleteProfile(p.id);
+      if (store.view.name === "profile" && store.view.id === p.id) store.view = { name: "library" };
+      await store.refresh();
+    } catch (e) {
+      store.banner = { kind: "warn", text: String(e) };
+    }
+  }
 </script>
+
+<svelte:window
+  onclick={() => (menu = null)}
+  oncontextmenu={() => (menu = null)}
+  onkeydown={(e) => {
+    if (e.key === "Escape") { menu = null; confirmDel = false; }
+  }}
+  onblur={() => (menu = null)} />
+
+{#snippet inst(p: Profile)}
+  <button
+    class="rail-inst"
+    class:live={store.task(p.id).state === "running"}
+    class:on={at === p.id}
+    class:menued={!!menu && target?.id === p.id}
+    title={p.name}
+    aria-label={p.name}
+    onclick={() => store.open(p.id)}
+    oncontextmenu={(e) => openMenu(e, p)}><ProfileIcon {p} size={38} radius={11} />{#if p.pinned}<span class="pinmark"><Icon name="pin" size={9} /></span>{/if}</button>
+{/snippet}
 
 <nav class="rail">
   <!-- Tu personaje: la cara de la cuenta activa; sin cuenta, el lugar para iniciar sesión -->
@@ -38,15 +100,9 @@
   </button>
   <div class="rail-sep"></div>
   <div class="rail-list">
-  {#each quick as p (p.id)}
-    <button
-      class="rail-inst"
-      class:live={store.task(p.id).state === "running"}
-      class:on={at === p.id}
-      title={p.name}
-      aria-label={p.name}
-      onclick={() => store.open(p.id)}><ProfileIcon {p} size={38} radius={11} /></button>
-  {/each}
+  {#each pinned as p (p.id)}{@render inst(p)}{/each}
+  {#if pinned.length && rest.length}<div class="rail-sep pinsep"></div>{/if}
+  {#each rest as p (p.id)}{@render inst(p)}{/each}
   <button class="h-ghost-icon" title={t("Nuevo perfil", "New profile")} aria-label={t("Nuevo perfil", "New profile")} onclick={() => (store.newProfileOpen = true)}>
     <Icon name="plus" size={18} />
   </button>
@@ -56,7 +112,46 @@
   </button>
 </nav>
 
+{#if menu && target}
+  {@const p = target}
+  <div class="h-menu ctx" role="menu" style="left:{menu.x}px;top:{menu.y}px" onclick={(e) => e.stopPropagation()} onkeydown={() => {}} tabindex="-1">
+    <span class="h-menu-sep head-sep">{p.name}</span>
+    <button class="h-menu-item" role="menuitem" onclick={() => togglePin(p)}><Icon name="pin" size={15} />{p.pinned ? t("Desfijar", "Unpin") : t("Fijar arriba", "Pin to top")}</button>
+    <button class="h-menu-item" role="menuitem" onclick={() => openSettings(p)}><Icon name="gear" size={15} />{t("Ajustes del perfil", "Profile settings")}</button>
+    <button class="h-menu-item del" role="menuitem" disabled={busy(p.id)} title={busy(p.id) ? t("Está en uso: cerrá el juego o esperá que termine", "It’s in use: close the game or wait for it to finish") : ""}
+      onclick={() => { menu = null; confirmDel = true; }}><Icon name="trash" size={15} />{t("Borrar perfil", "Delete profile")}</button>
+  </div>
+{/if}
+
+{#if confirmDel && target}
+  {@const p = target}
+  <div class="h-modal-back" role="presentation" onclick={(e) => e.target === e.currentTarget && (confirmDel = false)}>
+    <div class="h-modal confirm" role="dialog" aria-modal="true" aria-labelledby="rdel">
+      <span class="h-tag">{t("CONFIRMAR", "CONFIRM")}</span>
+      <h2 id="rdel">{t(`¿Borrar «${p.name}»?`, `Delete “${p.name}”?`)}</h2>
+      <p class="sub">{t("Se borra la carpeta del perfil con todos sus mundos. No se puede deshacer.", "The profile folder is deleted with all its worlds. This can't be undone.")}</p>
+      <div class="m-actions">
+        <!-- svelte-ignore a11y_autofocus -->
+        <button class="btn-txt" autofocus onclick={() => (confirmDel = false)}>{t("Cancelar", "Cancel")}</button>
+        <button class="btn-txt danger-fill" onclick={doDelete}>{t("Borrar perfil", "Delete profile")}</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 <style>
+  .ctx { position: fixed; z-index: 60; min-width: 200px; }
+  .ctx .h-menu-item { width: 100%; }
+  .ctx .head-sep { margin: 0 4px 2px; padding: 2px 0 6px; border-top: 0; border-bottom: 1px solid var(--line); text-transform: none; letter-spacing: 0; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+  .ctx .del { color: var(--signal-danger-text); }
+  .ctx .del :global(svg) { color: var(--signal-danger-text); }
+  .rail-inst.menued { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px rgba(255,255,255,.35); }
+  .pinsep { margin: 2px 0; }
+  .pinmark {
+    position: absolute; left: -3px; top: -3px; width: 15px; height: 15px; border-radius: 50%;
+    display: grid; place-items: center; background: var(--bg); color: var(--accent-text);
+    border: 1px solid rgba(var(--accent-rgb), .55);
+  }
   .rail {
     display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 0;
     border-right: 1px solid var(--line-soft);

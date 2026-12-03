@@ -128,8 +128,12 @@ pub fn update_profile(
     java_path: Option<String>,
     mem_global: Option<bool>,
     java_global: Option<bool>,
+    pinned: Option<bool>,
 ) -> Res<profiles::Profile> {
     let mut p = profiles::get(&state.paths, &id).map_err(err)?;
+    if let Some(v) = pinned {
+        p.pinned = v;
+    }
     if let Some(g) = mem_global {
         p.mem_global = g;
     }

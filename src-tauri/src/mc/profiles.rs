@@ -55,6 +55,9 @@ pub struct Profile {
     pub last_played: Option<u64>,
     #[serde(default)]
     pub played_secs: u64,
+    /// Fijado arriba en la barra lateral.
+    #[serde(default)]
+    pub pinned: bool,
     #[serde(default)]
     pub installed: bool,
 }
@@ -200,6 +203,7 @@ pub fn create(paths: &Paths, name: &str, mc_version: &str, loader: &str, loader_
         java_path: None,
         created_at: now_ms(),
         last_played: None,
+        pinned: false,
         played_secs: 0,
         installed: false,
     };
@@ -235,7 +239,7 @@ mod tests {
     fn perfil_comun_esta_listo() {
         let p = Profile {
             id: "x".into(), name: "x".into(), mc_version: "1.21.10".into(), loader: "vanilla".into(), loader_version: None,
-            hue: 0, icon: None, pack: None, pack_pending: false, ram_mb: 4096, mem_global: false, java_global: false, java_preset: "balanced".into(), java_args: String::new(), java_source: "mojang".into(), java_major: None, java_path: None, created_at: 0, last_played: None, played_secs: 0, installed: true,
+            hue: 0, icon: None, pack: None, pack_pending: false, ram_mb: 4096, mem_global: false, java_global: false, java_preset: "balanced".into(), java_args: String::new(), java_source: "mojang".into(), java_major: None, java_path: None, created_at: 0, last_played: None, played_secs: 0, pinned: false, installed: true,
         };
         assert!(ensure_ready(&p).is_ok());
     }

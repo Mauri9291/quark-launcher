@@ -241,6 +241,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       if (args.javaPreset) p.javaPreset = args.javaPreset as Profile["javaPreset"];
       if (args.memGlobal !== undefined) p.memGlobal = Boolean(args.memGlobal);
       if (args.javaGlobal !== undefined) p.javaGlobal = Boolean(args.javaGlobal);
+      if (args.pinned !== undefined) p.pinned = Boolean(args.pinned);
       if (args.javaSource) p.javaSource = args.javaSource as Profile["javaSource"];
       if (args.javaMajor !== undefined) p.javaMajor = Number(args.javaMajor) || null;
       if (args.javaPath !== undefined) {
