@@ -67,6 +67,7 @@ const PACKS = [
   ["simply-optimized", "Simply Optimized", "Jayson", 1_200_000, ["fabric", "quilt"], ["1.21.10"], 120],
   ["prominence-2", "Prominence II", "Elocin", 700_000, ["forge"], ["1.20.1"], 280],
   ["additive", "Additive", "Mr. Kayjay", 900_000, ["fabric"], ["1.21.1"], 160],
+  ["fresh-smooth", "Fresh & Smooth", "Smooth", 700_000, ["fabric", "neoforge"], ["26.3"], 20],
   ["create-arcane", "Create: Arcane Engineering", "Tiny", 400_000, ["neoforge"], ["1.21.1"], 50],
   ["skyblock-builders", "Skyblock Builders", "Patrick", 150_000, ["fabric"], ["1.20.1"], 330],
 ] as const;
@@ -414,9 +415,11 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
         bodyHtml: `<p><img src="${svgImg(pk[6], 900, 260, pk[1])}" alt=""></p><h2>Mejor rendimiento sin cambiar el juego</h2><p>Texto de ejemplo con <strong>negrita</strong>, una lista y un <a href="https://modrinth.com">link a Modrinth</a>.</p><ul><li>Sodium y Lithium</li><li>Iris para shaders</li><li>Menús más prolijos</li></ul><h3>Preguntas</h3><p>Funciona en servidores Vanilla.</p>`,
         gallery: [0, 1, 2, 3, 4].map((i) => ({ url: svgImg(pk[6] + i * 40, 640, 360, `Captura ${i + 1}`), rawUrl: svgImg(pk[6] + i * 40, 1600, 900, `Captura ${i + 1}`), title: i === 0 ? "Atardecer" : null })),
         versions: [
-          { id: `${pk[0]}-v3`, name: "7.2.0", number: "7.2.0", date: "2026-11-28", mcVersions: [pk[5][0]], loaders: [...pk[4]], stable: true },
-          { id: `${pk[0]}-v2`, name: "7.2.0-beta.1", number: "7.2.0-beta.1", date: "2026-11-20", mcVersions: [pk[5][0]], loaders: [...pk[4]], stable: false },
-          { id: `${pk[0]}-v1`, name: "7.1.4", number: "7.1.4", date: "2026-10-02", mcVersions: [pk[5][pk[5].length - 1]], loaders: [...pk[4]], stable: true },
+          // Como en Modrinth: cada versión es de un solo cargador; el primero tiene varias.
+          { id: `${pk[0]}-v3`, name: "7.2.0", number: "7.2.0", date: "2026-11-28", mcVersions: [pk[5][0]], loaders: [pk[4][0]], stable: true },
+          { id: `${pk[0]}-v2`, name: "7.2.0-beta.1", number: "7.2.0-beta.1", date: "2026-11-20", mcVersions: [pk[5][0]], loaders: [pk[4][0]], stable: false },
+          { id: `${pk[0]}-v1`, name: "7.1.4", number: "7.1.4", date: "2026-10-02", mcVersions: [pk[5][pk[5].length - 1]], loaders: [pk[4][0]], stable: true },
+          ...pk[4].slice(1).map((l) => ({ id: `${pk[0]}-${l}`, name: "1.5.0", number: "1.5.0", date: "2026-08-14", mcVersions: [pk[5][0]], loaders: [l], stable: true })),
         ],
       } as T;
     }
@@ -426,11 +429,11 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       const vid = String(args.versionId ?? "fabulously-optimized-v3");
       const pk = PACKS.find((x) => vid.startsWith(x[0])) ?? PACKS[0];
       const n = 20 + (pk[1].length * 7) % 120;
-      const loader = pk[4][0] === "fabric" ? "fabric" : pk[4][0];
+      const loader = pk[4].slice(1).find((l) => vid === `${pk[0]}-${l}`) ?? pk[4][0];
       await new Promise((r) => setTimeout(r, 400));
       return {
         name: pk[1], minecraft: vid.endsWith("v1") ? pk[5][pk[5].length - 1] : pk[5][0], loader, loaderVersion: loader === "fabric" ? "0.17.3" : "47.3.0",
-        supported: loader === "fabric", mods: Array.from({ length: n }, (_, i) => `mod-de-ejemplo-${i + 1}.jar`), files: n + 3, downloadBytes: n * 1.6e6, ramMb: n > 150 ? 8192 : n > 50 ? 6144 : 4096,
+        supported: loader === "fabric" || loader === "neoforge", mods: Array.from({ length: n }, (_, i) => `mod-de-ejemplo-${i + 1}.jar`), files: n + 3, downloadBytes: n * 1.6e6, ramMb: n > 150 ? 8192 : n > 50 ? 6144 : 4096,
       } as T;
     }
     case "modpack_install": {

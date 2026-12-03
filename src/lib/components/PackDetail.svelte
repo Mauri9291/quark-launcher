@@ -31,6 +31,25 @@
   let viewer = $state<number | null>(null);
   let installing = $state(false);
 
+  // Un pack puede publicar versiones para varios cargadores (Fabric y NeoForge, por ejemplo):
+  // se elige el cargador y el menú muestra solo sus versiones. Antes se mezclaban todas y se
+  // elegía sola la más nueva, que casi siempre era la de Fabric.
+  const LOADER_ORDER = ["fabric", "neoforge", "forge", "quilt"];
+  let loader = $state<string | null>(null);
+  function loadersOf(d: PackDetail): string[] {
+    const set = new Set(d.versions.flatMap((v) => v.loaders));
+    return [...LOADER_ORDER.filter((l) => set.has(l)), ...[...set].filter((l) => !LOADER_ORDER.includes(l))];
+  }
+  function pickLoader(l: string | null, d: PackDetail | null = detail) {
+    loader = l;
+    const vs = d ? d.versions.filter((v) => !l || v.loaders.includes(l)) : [];
+    versionId = (vs.find((v) => v.stable) ?? vs[0])?.id ?? null;
+    menuOpen = false;
+  }
+  const loaders = $derived(detail ? loadersOf(detail) : []);
+  const shownVersions = $derived(detail ? detail.versions.filter((v) => !loader || v.loaders.includes(loader)) : []);
+  const soon = (l: string) => l !== "fabric" && l !== "neoforge" && l !== "vanilla";
+
   function loadDetail() {
     if (!projectId) return;
     const id = projectId;
@@ -39,7 +58,9 @@
       (d) => {
         if (projectId !== id) return;
         detail = d;
-        versionId = (d.versions.find((v) => v.stable) ?? d.versions[0])?.id ?? null;
+        // Fabric si el pack lo tiene; si no, NeoForge; si no, lo que haya.
+        const ls = loadersOf(d);
+        pickLoader(ls.includes("fabric") ? "fabric" : ls.includes("neoforge") ? "neoforge" : (ls[0] ?? null), d);
       },
       (e) => projectId === id && (error = String(e)),
     );
@@ -148,7 +169,17 @@
     </span>
   </div>
   <div class="act">
-    {#if detail && detail.versions.length}
+    {#if loaders.length > 1}
+      <div class="h-segment ldr" role="tablist" aria-label={t("Cargador", "Loader")}>
+        {#each loaders as l (l)}
+          <button class="h-segment-btn" class:active={loader === l} role="tab" aria-selected={loader === l} onclick={() => pickLoader(l)}
+            title={soon(l) ? t(`Quark todavía no soporta ${loaderName(l)}`, `Quark doesn’t support ${loaderName(l)} yet`) : ""}>
+            {loaderName(l)}{#if soon(l)}<span class="soon">{` · ${t("pronto", "soon")}`}</span>{/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    {#if detail && shownVersions.length}
       <div class="h-select vsel">
         <button class="h-select-btn" class:open={menuOpen} onclick={() => (menuOpen = !menuOpen)} aria-haspopup="listbox" aria-expanded={menuOpen}>
           <span>Versión {version?.number}{#if version}<span class="muted small"> · MC {version.mcVersions[0]}</span>{/if}</span>
@@ -156,7 +187,7 @@
         </button>
         {#if menuOpen}
           <div class="h-select-menu vmenu" role="listbox">
-            {#each detail.versions as v (v.id)}
+            {#each shownVersions as v (v.id)}
               <button class="h-select-opt" class:active={v.id === versionId} role="option" aria-selected={v.id === versionId} onclick={() => { versionId = v.id; menuOpen = false; }}>
                 <span class="vn">{v.number}</span>
                 {#if !v.stable}<span class="src warn">Beta</span>{/if}
@@ -247,6 +278,9 @@
   .src.warn { color: var(--signal-warn); border-color: rgba(245,184,75,.3); background: rgba(245,184,75,.08); }
   .act { display: flex; align-items: center; gap: 10px; }
   .vsel { position: relative; width: 230px; }
+  .ldr { flex: none; grid-auto-columns: auto; }
+  .ldr .h-segment-btn { padding: 7px 12px; font-size: 12px; }
+  .ldr .soon { opacity: .6; }
   .vsel .h-select-btn { width: 100%; font-size: 12px; }
   .vmenu { right: 0; left: auto; width: 300px; top: calc(100% + 6px); max-height: 300px; overflow-y: auto; padding: 6px; }
   .vmenu .h-select-opt { width: 100%; display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: center; }
