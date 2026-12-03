@@ -29,6 +29,10 @@ pub struct World {
     pub hardcore: bool,
     pub version: Option<String>,
     pub icon: bool,
+    /// Tiempo jugado en segundos (de las estadísticas del mundo, `stats/<uuid>.json`).
+    pub play_secs: u64,
+    /// Fijado en Quark (va arriba de todo en Mundos).
+    pub pinned: bool,
 }
 
 fn saves(paths: &Paths, profile: &str) -> PathBuf {
@@ -49,8 +53,59 @@ pub fn list(paths: &Paths, profile: &str) -> Result<Vec<World>> {
             Some(read_world(&e.path(), folder))
         })
         .collect();
+    let pins = pins(paths, profile);
+    for w in &mut out {
+        w.pinned = pins.contains(&w.folder);
+    }
     out.sort_by(|a, b| b.last_played.cmp(&a.last_played).then_with(|| a.name.cmp(&b.name)));
     Ok(out)
+}
+
+/// Fijados del perfil (`instances/<id>/worlds.json`), por carpeta.
+fn pins_file(paths: &Paths, profile: &str) -> PathBuf {
+    paths.instance_dir(profile).join("worlds.json")
+}
+
+fn pins(paths: &Paths, profile: &str) -> Vec<String> {
+    std::fs::read(pins_file(paths, profile))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["pinned"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()))
+        .unwrap_or_default()
+}
+
+/// Fija o desfija un mundo. Los fijados de mundos que ya no están se limpian solos.
+pub fn set_pinned(paths: &Paths, profile: &str, folder: &str, pinned: bool) -> Result<()> {
+    safe(profile)?;
+    safe(folder)?;
+    let mut list: Vec<String> = pins(paths, profile).into_iter().filter(|f| f != folder && exists(paths, profile, f)).collect();
+    if pinned {
+        if !exists(paths, profile, folder) {
+            bail!("Ese mundo ya no existe");
+        }
+        list.push(folder.to_string());
+    }
+    std::fs::create_dir_all(paths.instance_dir(profile))?;
+    std::fs::write(pins_file(paths, profile), serde_json::to_vec_pretty(&serde_json::json!({ "pinned": list }))?)?;
+    Ok(())
+}
+
+/// Segundos jugados en un mundo: suma de los jugadores de `stats/`. El nombre de la estadística
+/// cambió con los años (play_time desde 1.17, play_one_minute antes, stat.playOneMinute antes de
+/// 1.13); las tres cuentan ticks (20 por segundo).
+fn play_secs(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir.join("stats")) else { return 0 };
+    let ticks: u64 = rd
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".json"))
+        .filter_map(|e| std::fs::read(e.path()).ok())
+        .filter_map(|b| serde_json::from_slice::<Value>(&b).ok())
+        .map(|v| {
+            let c = &v["stats"]["minecraft:custom"];
+            c["minecraft:play_time"].as_u64().or_else(|| c["minecraft:play_one_minute"].as_u64()).or_else(|| v["stat.playOneMinute"].as_u64()).unwrap_or(0)
+        })
+        .sum();
+    ticks / 20
 }
 
 fn read_world(dir: &Path, folder: String) -> World {
@@ -76,7 +131,7 @@ fn read_world(dir: &Path, folder: String) -> World {
         Some(Tag::Compound(v)) => v.get("Name").and_then(Tag::as_str).map(String::from),
         _ => None,
     };
-    World { icon: dir.join("icon.png").is_file(), folder, name, last_played, mode: mode.into(), hardcore, version }
+    World { icon: dir.join("icon.png").is_file(), folder, name, last_played, mode: mode.into(), hardcore, version, play_secs: play_secs(dir), pinned: false }
 }
 
 /// Ícono del mundo (`icon.png`, 64×64 que guarda el juego).
@@ -347,6 +402,10 @@ mod tests {
             std::fs::write(saves.join(folder).join("level.dat"), level(name, true)).unwrap();
         }
         std::fs::write(saves.join("Nuevo").join("icon.png"), b"png").unwrap();
+        // Dos jugadores en "Nuevo" (formato nuevo y uno viejo de antes de 1.13).
+        std::fs::create_dir_all(saves.join("Nuevo").join("stats")).unwrap();
+        std::fs::write(saves.join("Nuevo").join("stats").join("a.json"), r#"{"stats":{"minecraft:custom":{"minecraft:play_time":72000}}}"#).unwrap();
+        std::fs::write(saves.join("Nuevo").join("stats").join("b.json"), r#"{"stat.playOneMinute":1200}"#).unwrap();
         // Dañado: aparece igual, con el nombre de la carpeta
         std::fs::create_dir_all(saves.join("Roto")).unwrap();
         std::fs::write(saves.join("Roto").join("level.dat"), b"basura").unwrap();
@@ -360,6 +419,13 @@ mod tests {
         let nuevo = w.iter().find(|w| w.folder == "Nuevo").unwrap();
         assert_eq!((nuevo.name.as_str(), nuevo.mode.as_str(), nuevo.hardcore, nuevo.icon), ("Mundo nuevo", "creative", true, true));
         assert_eq!(nuevo.version.as_deref(), Some("26.3"));
+        assert_eq!(nuevo.play_secs, 3600 + 60);
+        set_pinned(&paths, "p", "Viejo", true).unwrap();
+        assert!(set_pinned(&paths, "p", "Vacio", true).is_err());
+        let w = list(&paths, "p").unwrap();
+        assert!(w.iter().find(|w| w.folder == "Viejo").unwrap().pinned);
+        set_pinned(&paths, "p", "Viejo", false).unwrap();
+        assert!(!list(&paths, "p").unwrap().iter().any(|w| w.pinned));
         assert_eq!(w.iter().find(|w| w.folder == "Roto").unwrap().name, "Roto");
         assert!(exists(&paths, "p", "Nuevo"));
         assert!(!exists(&paths, "p", "Vacio"));

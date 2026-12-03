@@ -156,12 +156,13 @@ class Store {
     this.logs[id] = await api.getLogs(id);
   }
 
-  /** `world`: carpeta de saves/ para entrar directo a ese mundo (Quick Play, 1.20+). */
-  async play(id: string, world?: string) {
+  /** `world`: carpeta de saves/ para entrar directo a ese mundo (Quick Play, 1.20+).
+   *  `server`: dirección de un servidor para entrar directo. */
+  async play(id: string, world?: string, server?: string) {
     this.banner = null;
     this.logs[id] = [];
     try {
-      await api.launchProfile(id, world);
+      await api.launchProfile(id, world, server);
     } catch (e) {
       this.banner = { kind: "warn", text: String(e) };
     }

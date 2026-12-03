@@ -155,6 +155,20 @@ async function fakeInstall(id: string) {
   if (p) p.installed = true;
 }
 
+const worldPins = new Map<string, Set<string>>();
+const serverLists = new Map<string, { name: string; address: string; icon: string | null }[]>();
+/** Servidores de ejemplo: Survival tiene tres (uno lejos y uno apagado). */
+function p0servers(pid: string) {
+  const l = pid === "survival" ? [
+    { name: "Server de los pibes", address: "pibes.ddns.net", icon: null },
+    { name: "Hypixel", address: "mc.hypixel.net", icon: null },
+    { name: "Del primo (lejos)", address: "lejos.example:25570", icon: null },
+    { name: "Viejo", address: "apagado.example", icon: null },
+  ] : [];
+  serverLists.set(pid, l);
+  return l;
+}
+
 export async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   await new Promise((r) => setTimeout(r, 60));
   const id = args.id as string;
@@ -488,12 +502,60 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       // Vanilla 1.20.1 ("Creativo") sin mundos; el resto con tres; uno de versión vieja sin Quick Play.
       const p = profiles.find((x) => x.id === args.profileId);
       const day = 86400000;
-      const worlds = p?.loader === "vanilla" ? [] : [
-        { folder: "New World", name: "Base en la montaña", lastPlayed: Date.now() - 2 * 3600000, mode: "survival", hardcore: false, version: p?.mcVersion ?? null, icon: false },
-        { folder: "Creativo plano", name: "Creativo plano", lastPlayed: Date.now() - 3 * day, mode: "creative", hardcore: false, version: p?.mcVersion ?? null, icon: false },
-        { folder: "Hardcore 2", name: "Sin vidas", lastPlayed: Date.now() - 20 * day, mode: "survival", hardcore: true, version: "1.20.1", icon: false },
-      ];
+      const pins = worldPins.get(String(args.profileId)) ?? new Set<string>();
+      const worlds = (p?.loader === "vanilla" ? [] : [
+        { folder: "New World", name: "Base en la montaña", lastPlayed: Date.now() - 2 * 3600000, mode: "survival", hardcore: false, version: p?.mcVersion ?? null, icon: false, playSecs: 38 * 3600 },
+        { folder: "Creativo plano", name: "Creativo plano", lastPlayed: Date.now() - 3 * day, mode: "creative", hardcore: false, version: p?.mcVersion ?? null, icon: false, playSecs: 2 * 3600 + 15 * 60 },
+        { folder: "Hardcore 2", name: "Sin vidas", lastPlayed: Date.now() - 20 * day, mode: "survival", hardcore: true, version: "1.20.1", icon: false, playSecs: 9 * 3600 },
+        { folder: "Parkour mapa", name: "Parkour de los pibes", lastPlayed: Date.now() - 40 * day, mode: "adventure", hardcore: false, version: "1.21.1", icon: false, playSecs: 40 * 60 },
+        { folder: "Prueba redstone", name: "Prueba redstone", lastPlayed: Date.now() - 60 * day, mode: "creative", hardcore: false, version: "1.21.1", icon: false, playSecs: 12 * 60 },
+      ]).map((w) => ({ ...w, pinned: pins.has(w.folder) }));
       return { worlds, quickPlay: p ? !p.mcVersion.startsWith("1.19") : null } as T;
+    }
+    case "worlds_pin": {
+      const pid = String(args.profileId);
+      const pins = worldPins.get(pid) ?? new Set<string>();
+      if (args.pinned) pins.add(String(args.folder));
+      else pins.delete(String(args.folder));
+      worldPins.set(pid, pins);
+      return undefined as T;
+    }
+    case "servers_list":
+      return structuredClone(serverLists.get(String(args.profileId)) ?? (p0servers(String(args.profileId)))) as T;
+    case "server_add": {
+      const pid = String(args.profileId);
+      const list = serverLists.get(pid) ?? p0servers(pid);
+      if (!list.some((x) => x.address.toLowerCase() === String(args.address).toLowerCase())) list.push({ name: String(args.name), address: String(args.address), icon: null });
+      serverLists.set(pid, list);
+      return structuredClone(list) as T;
+    }
+    case "server_remove": {
+      const pid = String(args.profileId);
+      const list = (serverLists.get(pid) ?? p0servers(pid)).filter((x) => x.address !== args.address);
+      serverLists.set(pid, list);
+      return structuredClone(list) as T;
+    }
+    case "server_ping": {
+      const a = String(args.address);
+      await wait(300 + Math.random() * 700);
+      if (a.includes("apagado")) throw "No responde";
+      const motds: Record<string, unknown[]> = {
+        "mc.hypixel.net": [{ text: "                 Hypixel Network ", color: "#55FF55" }, { text: "[1.8/26.3]", color: "#FF5555" }, { text: "\n" }, { text: "     HOLIDAY SALE", color: "#FFAA00", bold: true }, { text: " - SB TRIAL OF SCORPIUS", color: "#55FFFF" }],
+        "pibes.ddns.net": [{ text: "Server de los pibes", color: "#FFFF55", bold: true }, { text: "\nNo rompan el spawn", color: "#AAAAAA", italic: true }],
+      };
+      const lat = a.includes("lejos") ? 720 : a.includes("hypixel") ? 190 : 45;
+      return { motd: motds[a] ?? [{ text: "A Minecraft Server", color: null }], playersOnline: a.includes("hypixel") ? 27736 : 3, playersMax: a.includes("hypixel") ? 200000 : 20, version: a.includes("hypixel") ? "Requires MC 1.8 / 1.21" : "Paper 26.3", protocol: 777, icon: null, latencyMs: lat } as T;
+    }
+    case "servers_search": {
+      await wait(400);
+      const q = String(args.query ?? "").toLowerCase();
+      const all = [
+        { projectId: "s1", slug: "complex", title: "Complex Cobblemon", description: "One of the largest and most popular Cobblemon servers. All 18 gyms, legendary spawns, raids and dungeons.", iconUrl: null, categories: ["pokemon", "smp"], address: "modrinth.mc-complex.com", content: { kind: "modpack", projectId: "pk1", versionId: "v1", name: "Complex Cobblemon", iconUrl: null }, playersOnline: 1441, playersMax: 3000, version: "Velocity 26.3", country: "US" },
+        { projectId: "s2", slug: "vee", title: "The Vee Hive", description: "Un SMP vanilla tranqui, sin mods.", iconUrl: null, categories: ["smp", "vanilla-like"], address: "veehive.net", content: { kind: "vanilla", versions: ["26.2"], recommended: "26.2" }, playersOnline: 12, playersMax: 50, version: "26.2", country: "AR" },
+        { projectId: "s3", slug: "pibes", title: "Server de los pibes", description: "Survival con amigos, 1.21.10.", iconUrl: null, categories: ["smp", "survival-mode"], address: "pibes.ddns.net", content: { kind: "vanilla", versions: ["1.21.10"], recommended: "1.21.10" }, playersOnline: 3, playersMax: 20, version: "Paper 1.21.10", country: "AR" },
+        { projectId: "s4", slug: "dormido", title: "Servidor dormido", description: "Está apagado ahora.", iconUrl: null, categories: ["minigames"], address: "apagado.example", content: { kind: "unknown" }, playersOnline: null, playersMax: null, version: null, country: null },
+      ].filter((h) => !q || h.title.toLowerCase().includes(q));
+      return { hits: all, total: all.length, offset: 0 } as T;
     }
     case "accounts_get":
       return structuredClone(accounts) as T;

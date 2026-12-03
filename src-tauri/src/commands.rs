@@ -5,7 +5,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::mc::{fabric, install, modrinth, shots, launch, logxml, paths, profiles, version, worlds};
+use crate::mc::{fabric, install, modrinth, servers, shots, launch, logxml, paths, profiles, version, worlds};
 use crate::accounts;
 use crate::auth::{self, Account, AccountStatus};
 use crate::{AppState, Running};
@@ -449,7 +449,7 @@ fn err_ref(e: &anyhow::Error) -> String {
 }
 
 #[tauri::command]
-pub async fn launch_profile(app: AppHandle, state: State<'_, AppState>, id: String, world: Option<String>) -> Res<()> {
+pub async fn launch_profile(app: AppHandle, state: State<'_, AppState>, id: String, world: Option<String>, server: Option<String>) -> Res<()> {
     profiles::ensure_ready(&profiles::get(&state.paths, &id).map_err(err)?).map_err(err)?;
     // Entrar directo a un mundo (Quick Play): tiene que ser una carpeta de saves/ que exista.
     if let Some(w) = &world {
@@ -457,6 +457,14 @@ pub async fn launch_profile(app: AppHandle, state: State<'_, AppState>, id: Stri
             return Err(loc("Ese mundo ya no existe".into()));
         }
     }
+    if server.as_deref().is_some_and(|a| !servers::valid_address(a)) {
+        return Err(loc("Esa dirección no parece la de un servidor".into()));
+    }
+    let target = match (world, server) {
+        (Some(w), _) => Some(Join::World(w)),
+        (None, Some(a)) => Some(Join::Server(a)),
+        _ => None,
+    };
     let dev = cfg!(debug_assertions);
     // Cuenta real si hay; en desarrollo, sin cuenta mientras no haya una lista para jugar.
     let (auth, note) = match resolve_auth(&state).await {
@@ -469,7 +477,7 @@ pub async fn launch_profile(app: AppHandle, state: State<'_, AppState>, id: Stri
     claim(&state, &id)?;
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = run_game(&app2, &id, auth, note, world).await {
+        if let Err(e) = run_game(&app2, &id, auth, note, target).await {
             let msg = err_ref(&e);
             push_log(&app2, &id, format!("[Quark] {msg}"));
             emit_state(&app2, GameState { id: id.clone(), state: "stopped", code: None, error: Some(msg), started_ms: None });
@@ -481,7 +489,13 @@ pub async fn launch_profile(app: AppHandle, state: State<'_, AppState>, id: Stri
     Ok(())
 }
 
-async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<String>, world: Option<String>) -> anyhow::Result<()> {
+/// Adónde entrar directo al abrir el juego.
+enum Join {
+    World(String),
+    Server(String),
+}
+
+async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<String>, target: Option<Join>) -> anyhow::Result<()> {
     let state = app.state::<AppState>();
     state.logs.lock().unwrap().remove(id);
     emit_state(app, GameState { id: id.into(), state: "installing", code: None, error: None, started_ms: None });
@@ -491,13 +505,17 @@ async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<St
     // Lo general se aplica solo para lanzar; lo que se guarda después es el perfil propio.
     let eff = crate::settings::effective(&profile, &state.settings.lock().unwrap());
     let mut cmd = launch::build(&state.paths, &eff, &prep, &auth);
-    if let Some(w) = world {
-        if worlds::quick_play_supported(&prep.version) {
+    match target {
+        Some(Join::World(w)) if worlds::quick_play_supported(&prep.version) => {
             push_log(app, id, format!("[Quark] Entrando directo al mundo «{w}»"));
             cmd.args.extend(["--quickPlaySingleplayer".to_string(), w]);
-        } else {
-            push_log(app, id, format!("[Quark] Minecraft {} no permite entrar directo a un mundo (desde 1.20): abre en el menú", eff.mc_version));
         }
+        Some(Join::World(_)) => push_log(app, id, format!("[Quark] Minecraft {} no permite entrar directo a un mundo (desde 1.20): abre en el menú", eff.mc_version)),
+        Some(Join::Server(a)) => {
+            push_log(app, id, format!("[Quark] Entrando directo al servidor {a}"));
+            cmd.args.extend(servers::join_args(&prep.version, &a));
+        }
+        None => {}
     }
     push_log(app, id, format!("[Quark] Java: {}", cmd.java.display()));
     let who = note.unwrap_or_else(|| format!("cuenta {}", auth.name));
@@ -1160,6 +1178,56 @@ pub async fn worlds_list(state: State<'_, AppState>, profile_id: String) -> Res<
 }
 
 #[tauri::command]
+pub fn worlds_pin(state: State<AppState>, profile_id: String, folder: String, pinned: bool) -> Res<()> {
+    worlds::set_pinned(&state.paths, &profile_id, &folder, pinned).map_err(err)
+}
+
+/// Servidores de la lista del juego de un perfil.
+#[tauri::command]
+pub fn servers_list(state: State<AppState>, profile_id: String) -> Res<Vec<servers::Saved>> {
+    servers::list(&state.paths, &profile_id).map_err(err)
+}
+
+#[tauri::command]
+pub fn server_add(state: State<AppState>, profile_id: String, name: String, address: String) -> Res<Vec<servers::Saved>> {
+    profiles::get(&state.paths, &profile_id).map_err(err)?;
+    // Con el juego abierto, el juego reescribe la lista y se perdería el cambio.
+    if state.running.lock().unwrap().contains_key(&profile_id) {
+        return Err(loc("Cerrá el juego para cambiar la lista de servidores".into()));
+    }
+    servers::add(&state.paths, &profile_id, &name, &address).map_err(err)?;
+    servers::list(&state.paths, &profile_id).map_err(err)
+}
+
+#[tauri::command]
+pub fn server_remove(state: State<AppState>, profile_id: String, address: String) -> Res<Vec<servers::Saved>> {
+    if state.running.lock().unwrap().contains_key(&profile_id) {
+        return Err(loc("Cerrá el juego para cambiar la lista de servidores".into()));
+    }
+    servers::remove(&state.paths, &profile_id, &address).map_err(err)?;
+    servers::list(&state.paths, &profile_id).map_err(err)
+}
+
+/// Estado de un servidor (MOTD, jugadores, ícono, latencia). Con perfil, guarda el ícono en su
+/// lista para que el juego también lo muestre.
+#[tauri::command]
+pub async fn server_ping(state: State<'_, AppState>, address: String, profile_id: Option<String>) -> Res<servers::Status> {
+    let st = servers::ping(&address).await.map_err(err)?;
+    if let (Some(pid), Some(icon)) = (profile_id, st.icon.as_deref()) {
+        if !state.running.lock().unwrap().contains_key(&pid) {
+            let _ = servers::save_icon(&state.paths, &pid, &address, icon);
+        }
+    }
+    Ok(st)
+}
+
+/// Servidores de Modrinth.
+#[tauri::command]
+pub async fn servers_search(state: State<'_, AppState>, query: String, offset: Option<u64>, filters: Option<servers::ListingFilters>) -> Res<servers::ListingPage> {
+    servers::search(&state.modrinth, &state.modrinth_cache, &query, offset.unwrap_or(0), &filters.unwrap_or_default()).await.map_err(err)
+}
+
+#[tauri::command]
 pub fn open_worlds_dir(state: State<AppState>, profile_id: String) -> Res<()> {
     let dir = worlds::saves_dir(&state.paths, &profile_id).map_err(err)?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1233,6 +1301,12 @@ pub async fn modpack_file_summary(state: State<'_, AppState>, data: String) -> R
 }
 
 #[derive(serde::Deserialize)]
+pub struct ServerRef {
+    pub name: String,
+    pub address: String,
+}
+
+#[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PackSource {
     #[serde(rename_all = "camelCase")]
@@ -1244,7 +1318,7 @@ pub enum PackSource {
 /// como cualquier instalación). El perfil queda reservado desde que se crea y marcado
 /// `pack_pending` hasta que bajan todos sus archivos; si algo falla, se borra.
 #[tauri::command]
-pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source: PackSource) -> Res<profiles::Profile> {
+pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source: PackSource, server: Option<ServerRef>) -> Res<profiles::Profile> {
     let (bytes, title, icon, pack) = match source {
         PackSource::Modrinth { project_id, version_id } => {
             let d = modpacks::detail(&state.modrinth, &state.modrinth_cache, &project_id).await.map_err(err)?;
@@ -1265,6 +1339,15 @@ pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source:
     if let Err(e) = claim(&state, &p.id) {
         let _ = profiles::delete(&state.paths, &p.id);
         return Err(e);
+    }
+    // El modpack de un servidor: el servidor queda en la lista del juego desde el principio.
+    // (Si el pack trae su propio servers.dat en overrides, ese pisa este: también lo tiene.)
+    if let Some(sv) = server {
+        if let Err(e) = servers::add(&state.paths, &p.id, &sv.name, &sv.address) {
+            state.busy.lock().unwrap().remove(&p.id);
+            let _ = profiles::delete(&state.paths, &p.id);
+            return Err(err(e));
+        }
     }
     let id = p.id.clone();
     let app2 = app.clone();

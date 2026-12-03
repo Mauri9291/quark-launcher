@@ -352,6 +352,66 @@ export interface World {
   hardcore: boolean;
   version: string | null;
   icon: boolean;
+  /** Segundos jugados (estadísticas del mundo). */
+  playSecs: number;
+  /** Fijado en Quark. */
+  pinned: boolean;
+}
+
+/** Servidor de la lista del juego (`servers.dat`). */
+export interface SavedServer {
+  name: string;
+  address: string;
+  /** `data:image/png;base64,…` que guardó el juego. */
+  icon: string | null;
+}
+
+/** Un pedazo del MOTD con su estilo. */
+export interface MotdSpan {
+  text: string;
+  color: string | null;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+}
+
+export interface ServerStatus {
+  motd: MotdSpan[];
+  playersOnline: number;
+  playersMax: number;
+  version: string;
+  protocol: number;
+  icon: string | null;
+  latencyMs: number;
+}
+
+export type ServerContent =
+  | { kind: "modpack"; projectId: string; versionId: string; name: string; iconUrl: string | null }
+  | { kind: "vanilla"; versions: string[]; recommended: string | null }
+  | { kind: "unknown" };
+
+/** Servidor de Modrinth. */
+export interface ServerListing {
+  projectId: string;
+  slug: string;
+  title: string;
+  description: string;
+  iconUrl: string | null;
+  categories: string[];
+  address: string;
+  content: ServerContent;
+  /** Del último ping de Modrinth; null = no respondió. */
+  playersOnline: number | null;
+  playersMax: number | null;
+  version: string | null;
+  country: string | null;
+}
+
+export interface ServerListingPage {
+  hits: ServerListing[];
+  total: number;
+  offset: number;
 }
 
 export interface WorldsView {
@@ -416,7 +476,16 @@ export const api = {
   uploadProfileIcon: async (id: string, data: string) => (await b).invoke<Profile>("upload_profile_icon", { id, data }),
   deleteProfile: async (id: string) => (await b).invoke<void>("delete_profile", { id }),
   installProfile: async (id: string) => (await b).invoke<void>("install_profile", { id }),
-  launchProfile: async (id: string, world?: string) => (await b).invoke<void>("launch_profile", { id, world: world ?? null }),
+  /** `world`: carpeta de saves/; `server`: dirección (entra directo). */
+  launchProfile: async (id: string, world?: string, server?: string) => (await b).invoke<void>("launch_profile", { id, world: world ?? null, server: server ?? null }),
+  worldsPin: async (profileId: string, folder: string, pinned: boolean) => (await b).invoke<void>("worlds_pin", { profileId, folder, pinned }),
+  serversList: async (profileId: string) => (await b).invoke<SavedServer[]>("servers_list", { profileId }),
+  serverAdd: async (profileId: string, name: string, address: string) => (await b).invoke<SavedServer[]>("server_add", { profileId, name, address }),
+  serverRemove: async (profileId: string, address: string) => (await b).invoke<SavedServer[]>("server_remove", { profileId, address }),
+  /** Con perfil, guarda el ícono en su lista. */
+  serverPing: async (address: string, profileId?: string) => (await b).invoke<ServerStatus>("server_ping", { address, profileId: profileId ?? null }),
+  serversSearch: async (query: string, offset = 0, filters: { categories?: string[]; version?: string | null } = {}) =>
+    (await b).invoke<ServerListingPage>("servers_search", { query, offset, filters }),
   worldsList: async (profileId: string) => (await b).invoke<WorldsView>("worlds_list", { profileId }),
   openWorldsDir: async (profileId: string) => (await b).invoke<void>("open_worlds_dir", { profileId }),
   stopProfile: async (id: string) => (await b).invoke<void>("stop_profile", { id }),
@@ -461,7 +530,8 @@ export const api = {
   modpackDetail: async (projectId: string) => (await b).invoke<PackDetail>("modpack_detail", { projectId }),
   modpackSummary: async (projectId: string | null, versionId: string) => (await b).invoke<PackSummary>("modpack_summary", { projectId, versionId }),
   modpackFileSummary: async (data: string) => (await b).invoke<{ token: string; summary: PackSummary }>("modpack_file_summary", { data }),
-  modpackInstall: async (source: PackSource) => (await b).invoke<Profile>("modpack_install", { source }),
+  /** `server`: el servidor de ese modpack, que queda en la lista del juego del perfil nuevo. */
+  modpackInstall: async (source: PackSource, server?: { name: string; address: string }) => (await b).invoke<Profile>("modpack_install", { source, server: server ?? null }),
   openUrl: async (url: string) => (await b).invoke<void>("open_url", { url }),
   listScreenshots: async (profileId: string) => (await b).invoke<Shot[]>("list_screenshots", { profileId }),
   openScreenshotsDir: async (profileId: string) => (await b).invoke<void>("open_screenshots_dir", { profileId }),

@@ -39,6 +39,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # level.dat de los mundos (ya venía por zip)
 flate2 = "1"
 rusqlite = { version = "0.39", features = ["bundled"] }
+# Registros SRV de los servidores de Minecraft (_minecraft._tcp) para el ping
+hickory-resolver = "0.26"
 
 [profile.release]
 codegen-units = 1
