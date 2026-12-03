@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod settings;
-mod auth;
+pub mod skins;
+pub mod auth;
 mod commands;
 pub mod mc;
 
@@ -93,6 +94,22 @@ fn serve_screenshot(app: &tauri::AppHandle, path: &str, query: &str) -> tauri::h
             Err(_) => not_found(),
         };
     }
+    // Skins y capas de una cuenta: /skin/<cuenta>/<sha1> y /cape/<cuenta>/<capeId>.
+    if let [kind @ ("skin" | "cape"), acc, key] = parts.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if !ok(acc) || !ok(key) {
+            return not_found();
+        }
+        let path = if *kind == "skin" { skins::skin_path(&state.paths.root, acc, key) } else { skins::cape_path(&state.paths.root, acc, key) };
+        return match std::fs::read(path) {
+            Ok(bytes) => tauri::http::Response::builder()
+                .header("Content-Type", "image/png")
+                .header("Cache-Control", "max-age=86400")
+                .body(bytes)
+                .unwrap(),
+            Err(_) => not_found(),
+        };
+    }
     let [kind, profile, name] = parts.as_slice() else { return not_found() };
     let result = match kind.as_str() {
         "thumb" => mc::shots::thumbnail(&state.paths, profile, name).map(|b| (b, "image/jpeg")),
@@ -158,6 +175,12 @@ pub fn run() {
             commands::open_game_dir,
             commands::accounts_get,
             commands::account_switch,
+            commands::aspects_get,
+            commands::aspect_create,
+            commands::aspect_update,
+            commands::aspect_duplicate,
+            commands::aspect_delete,
+            commands::aspect_apply,
             commands::settings_get,
             commands::settings_set,
             commands::storage_usage,

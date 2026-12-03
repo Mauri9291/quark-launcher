@@ -735,6 +735,128 @@ async fn resolve_auth(state: &AppState) -> anyhow::Result<Option<launch::Auth>> 
     Ok(Some(auth_from(&acc, &s)))
 }
 
+// ---------------------------------------------------------------------------
+// Aspectos (skins y capas)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AspectsView {
+    pub aspects: Vec<crate::skins::Aspect>,
+    /// El aspecto que coincide con lo puesto en Minecraft.
+    pub in_use: Option<String>,
+    pub capes: Vec<crate::skins::Cape>,
+    /// Se pudo consultar a Minecraft (si no, solo lo guardado y "Usar" apagado).
+    pub online: bool,
+    pub error: Option<String>,
+}
+
+/// Actualiza la cara de la cuenta (skin puesta) en `accounts.json`.
+fn set_skin_url(state: &AppState, account_id: &str, url: &str) {
+    let mut f = accounts::load(&state.paths.root);
+    if let Some(a) = f.accounts.iter_mut().find(|a| a.id == account_id) {
+        if a.skin_url.as_deref() != Some(url) && !url.is_empty() {
+            a.skin_url = Some(url.into());
+            let _ = accounts::save(&state.paths.root, &f);
+        }
+    }
+}
+
+async fn aspects_view(state: &AppState, account_id: &str) -> AspectsView {
+    let root = &state.paths.root;
+    let remote = async {
+        let (_, s) = session_for(state, account_id).await?;
+        crate::skins::remote(&state.http, &s.token, root, account_id).await
+    }
+    .await;
+    match remote {
+        Ok(r) => {
+            let _ = crate::skins::import_unknown(root, account_id, &r);
+            set_skin_url(state, account_id, &r.skin_url);
+            let aspects = crate::skins::list(root, account_id);
+            let in_use = crate::skins::matching(&aspects, &r.skin_sha1, &r.variant, r.cape_id.as_deref()).map(|a| a.id.clone());
+            AspectsView { aspects, in_use, capes: r.capes, online: true, error: None }
+        }
+        Err(e) => AspectsView {
+            aspects: crate::skins::list(root, account_id),
+            in_use: None,
+            capes: crate::skins::cached_capes(root, account_id),
+            online: false,
+            error: Some(format!("{e:#}")),
+        },
+    }
+}
+
+fn decode_png(data: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    if data.len() > 400 * 1024 {
+        return Err("La skin pesa más de 256 KB: no parece una skin de Minecraft".into());
+    }
+    base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "Imagen dañada".to_string())
+}
+
+fn known_account(state: &AppState, id: &str) -> Res<()> {
+    if accounts::load(&state.paths.root).accounts.iter().any(|a| a.id == id) {
+        Ok(())
+    } else {
+        Err("No existe esa cuenta".into())
+    }
+}
+
+#[tauri::command]
+pub async fn aspects_get(state: State<'_, AppState>, account_id: String) -> Res<AspectsView> {
+    known_account(&state, &account_id)?;
+    Ok(aspects_view(&state, &account_id).await)
+}
+
+#[tauri::command]
+pub async fn aspect_create(state: State<'_, AppState>, account_id: String, name: String, data: String, variant: String, cape_id: Option<String>) -> Res<crate::skins::Aspect> {
+    known_account(&state, &account_id)?;
+    let png = decode_png(&data)?;
+    crate::skins::create(&state.paths.root, &account_id, &name, &png, &variant, cape_id).map_err(err)
+}
+
+/// `cape_id` con `clear_cape = true` saca la capa del aspecto; sin `cape_id` ni `clear_cape`, no se toca.
+#[tauri::command]
+pub async fn aspect_update(
+    state: State<'_, AppState>,
+    account_id: String,
+    id: String,
+    name: Option<String>,
+    variant: Option<String>,
+    cape_id: Option<String>,
+    clear_cape: Option<bool>,
+    data: Option<String>,
+) -> Res<crate::skins::Aspect> {
+    known_account(&state, &account_id)?;
+    let png = data.map(|d| decode_png(&d)).transpose()?;
+    let cape = if clear_cape == Some(true) { Some(None) } else { cape_id.map(Some) };
+    let patch = crate::skins::AspectPatch { name, variant, cape_id: cape };
+    crate::skins::update(&state.paths.root, &account_id, &id, patch, png.as_deref()).map_err(err)
+}
+
+#[tauri::command]
+pub fn aspect_duplicate(state: State<AppState>, account_id: String, id: String) -> Res<crate::skins::Aspect> {
+    known_account(&state, &account_id)?;
+    crate::skins::duplicate(&state.paths.root, &account_id, &id).map_err(err)
+}
+
+#[tauri::command]
+pub fn aspect_delete(state: State<AppState>, account_id: String, id: String) -> Res<()> {
+    known_account(&state, &account_id)?;
+    crate::skins::delete(&state.paths.root, &account_id, &id).map_err(err)
+}
+
+/// Pone el aspecto en Minecraft y devuelve el estado nuevo.
+#[tauri::command]
+pub async fn aspect_apply(state: State<'_, AppState>, account_id: String, id: String) -> Res<AspectsView> {
+    known_account(&state, &account_id)?;
+    let (_, s) = session_for(&state, &account_id).await.map_err(err)?;
+    let r = crate::skins::apply(&state.http, &s.token, &state.paths.root, &account_id, &id).await.map_err(err)?;
+    set_skin_url(&state, &account_id, &r.skin_url);
+    Ok(aspects_view(&state, &account_id).await)
+}
+
 #[tauri::command]
 pub fn accounts_get(state: State<AppState>) -> AccountsView {
     view_of(&accounts::load(&state.paths.root))
