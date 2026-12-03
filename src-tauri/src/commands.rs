@@ -5,7 +5,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::mc::{fabric, install, modrinth, shots, launch, logxml, paths, profiles, version};
+use crate::mc::{fabric, install, modrinth, shots, launch, logxml, paths, profiles, version, worlds};
 use crate::accounts;
 use crate::auth::{self, Account, AccountStatus};
 use crate::{AppState, Running};
@@ -438,8 +438,14 @@ fn err_ref(e: &anyhow::Error) -> String {
 }
 
 #[tauri::command]
-pub async fn launch_profile(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+pub async fn launch_profile(app: AppHandle, state: State<'_, AppState>, id: String, world: Option<String>) -> Res<()> {
     profiles::ensure_ready(&profiles::get(&state.paths, &id).map_err(err)?).map_err(err)?;
+    // Entrar directo a un mundo (Quick Play): tiene que ser una carpeta de saves/ que exista.
+    if let Some(w) = &world {
+        if !worlds::exists(&state.paths, &id, w) {
+            return Err(loc("Ese mundo ya no existe".into()));
+        }
+    }
     let dev = cfg!(debug_assertions);
     // Cuenta real si hay; en desarrollo, sin cuenta mientras no haya una lista para jugar.
     let (auth, note) = match resolve_auth(&state).await {
@@ -452,7 +458,7 @@ pub async fn launch_profile(app: AppHandle, state: State<'_, AppState>, id: Stri
     claim(&state, &id)?;
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = run_game(&app2, &id, auth, note).await {
+        if let Err(e) = run_game(&app2, &id, auth, note, world).await {
             let msg = err_ref(&e);
             push_log(&app2, &id, format!("[Quark] {msg}"));
             emit_state(&app2, GameState { id: id.clone(), state: "stopped", code: None, error: Some(msg), started_ms: None });
@@ -464,7 +470,7 @@ pub async fn launch_profile(app: AppHandle, state: State<'_, AppState>, id: Stri
     Ok(())
 }
 
-async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<String>) -> anyhow::Result<()> {
+async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<String>, world: Option<String>) -> anyhow::Result<()> {
     let state = app.state::<AppState>();
     state.logs.lock().unwrap().remove(id);
     emit_state(app, GameState { id: id.into(), state: "installing", code: None, error: None, started_ms: None });
@@ -473,7 +479,15 @@ async fn run_game(app: &AppHandle, id: &str, auth: launch::Auth, note: Option<St
     emit_state(app, GameState { id: id.into(), state: "launching", code: None, error: None, started_ms: None });
     // Lo general se aplica solo para lanzar; lo que se guarda después es el perfil propio.
     let eff = crate::settings::effective(&profile, &state.settings.lock().unwrap());
-    let cmd = launch::build(&state.paths, &eff, &prep, &auth);
+    let mut cmd = launch::build(&state.paths, &eff, &prep, &auth);
+    if let Some(w) = world {
+        if worlds::quick_play_supported(&prep.version) {
+            push_log(app, id, format!("[Quark] Entrando directo al mundo «{w}»"));
+            cmd.args.extend(["--quickPlaySingleplayer".to_string(), w]);
+        } else {
+            push_log(app, id, format!("[Quark] Minecraft {} no permite entrar directo a un mundo (desde 1.20): abre en el menú", eff.mc_version));
+        }
+    }
     push_log(app, id, format!("[Quark] Java: {}", cmd.java.display()));
     let who = note.unwrap_or_else(|| format!("cuenta {}", auth.name));
     let general = |g: bool| if g { " (general)" } else { "" };
@@ -1110,6 +1124,34 @@ pub async fn profile_stats(state: State<'_, AppState>, profile_id: String) -> Re
 #[tauri::command]
 pub fn list_screenshots(state: State<AppState>, profile_id: String) -> Res<Vec<shots::Shot>> {
     shots::list(&state.paths, &profile_id).map_err(err)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldsView {
+    pub worlds: Vec<worlds::World>,
+    /// La versión permite entrar directo a un mundo. `None`: todavía no se sabe (sin instalar).
+    pub quick_play: Option<bool>,
+}
+
+/// Mundos del perfil, para la pestaña Mundos.
+#[tauri::command]
+pub async fn worlds_list(state: State<'_, AppState>, profile_id: String) -> Res<WorldsView> {
+    let p = profiles::get(&state.paths, &profile_id).map_err(err)?;
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        Ok(WorldsView { worlds: worlds::list(&paths, &p.id).map_err(err)?, quick_play: worlds::quick_play_on_disk(&paths, &p.mc_version) })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn open_worlds_dir(state: State<AppState>, profile_id: String) -> Res<()> {
+    let dir = worlds::saves_dir(&state.paths, &profile_id).map_err(err)?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer").arg(&dir).spawn().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]

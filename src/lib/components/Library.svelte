@@ -160,7 +160,7 @@
           <Readout p={hero} />
         </div>
         <div class="hero-side">
-          <button class="h-btn" title={t("Abrir el perfil (contenido, registro y ajustes)", "Open the profile (content, log and settings)")} aria-label={t("Abrir el perfil", "Open the profile")} onclick={() => store.open(hero.id)}><Icon name="sliders" size={17} /></button>
+          <button class="h-btn" title={t("Abrir el perfil (mundos, contenido, registro y ajustes)", "Open the profile (worlds, content, log and settings)")} aria-label={t("Abrir el perfil", "Open the profile")} onclick={() => store.open(hero.id)}><Icon name="sliders" size={17} /></button>
           <div class="hero-play">
             {#if heroTask.state === "running"}
               <button class="h-btn big danger" title={t("Cerrar el juego", "Close the game")} aria-label={t("Cerrar el juego", "Close the game")} onclick={() => store.stop(hero.id)}><Icon name="stop" size={22} /></button>

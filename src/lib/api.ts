@@ -313,6 +313,28 @@ export interface Shot {
   taken: number;
 }
 
+export interface World {
+  /** Carpeta dentro de saves/ (la que recibe Quick Play). */
+  folder: string;
+  name: string;
+  /** ms desde 1970 */
+  lastPlayed: number;
+  mode: "survival" | "creative" | "adventure" | "spectator";
+  hardcore: boolean;
+  version: string | null;
+  icon: boolean;
+}
+
+export interface WorldsView {
+  worlds: World[];
+  /** La versión permite entrar directo a un mundo; null = todavía no se sabe (sin instalar). */
+  quickPlay: boolean | null;
+}
+
+export function worldIconUrl(profileId: string, folder: string): string {
+  return `http://quark.localhost/world/${encodeURIComponent(profileId)}/${encodeURIComponent(folder)}`;
+}
+
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 type Unlisten = () => void;
@@ -365,7 +387,9 @@ export const api = {
   uploadProfileIcon: async (id: string, data: string) => (await b).invoke<Profile>("upload_profile_icon", { id, data }),
   deleteProfile: async (id: string) => (await b).invoke<void>("delete_profile", { id }),
   installProfile: async (id: string) => (await b).invoke<void>("install_profile", { id }),
-  launchProfile: async (id: string) => (await b).invoke<void>("launch_profile", { id }),
+  launchProfile: async (id: string, world?: string) => (await b).invoke<void>("launch_profile", { id, world: world ?? null }),
+  worldsList: async (profileId: string) => (await b).invoke<WorldsView>("worlds_list", { profileId }),
+  openWorldsDir: async (profileId: string) => (await b).invoke<void>("open_worlds_dir", { profileId }),
   stopProfile: async (id: string) => (await b).invoke<void>("stop_profile", { id }),
   getLogs: async (id: string) => (await b).invoke<string[]>("get_logs", { id }),
   runningProfiles: async () => (await b).invoke<GameState[]>("running_profiles"),

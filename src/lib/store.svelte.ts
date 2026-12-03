@@ -33,7 +33,7 @@ class Store {
   accounts = $state<AccountsView>({ active: null, accounts: [] });
   settings = $state<Settings | null>(null);
   /** Pestaña con la que se abre la vista de un perfil (por ejemplo, el registro tras un error). */
-  profileTab = $state<"content" | "logs" | "settings">("content");
+  profileTab = $state<"worlds" | "content" | "logs" | "settings">("worlds");
   /** Sube con cada pedido de pestaña: la vista del perfil cambia aunque ya esté abierta. */
   profileTabSeq = $state(0);
   /** Animaciones reducidas: por el ajuste de Quark o por el de Windows. */
@@ -138,11 +138,12 @@ class Store {
     this.logs[id] = await api.getLogs(id);
   }
 
-  async play(id: string) {
+  /** `world`: carpeta de saves/ para entrar directo a ese mundo (Quick Play, 1.20+). */
+  async play(id: string, world?: string) {
     this.banner = null;
     this.logs[id] = [];
     try {
-      await api.launchProfile(id);
+      await api.launchProfile(id, world);
     } catch (e) {
       this.banner = { kind: "warn", text: String(e) };
     }
@@ -211,7 +212,7 @@ class Store {
     }
   }
 
-  open(id: string, tab: "content" | "logs" | "settings" = "content") {
+  open(id: string, tab: "worlds" | "content" | "logs" | "settings" = "worlds") {
     this.profileTab = tab;
     this.profileTabSeq++;
     this.view = { name: "profile", id };

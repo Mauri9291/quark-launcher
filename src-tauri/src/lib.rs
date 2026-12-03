@@ -124,6 +124,8 @@ fn serve_screenshot(app: &tauri::AppHandle, path: &str, query: &str) -> tauri::h
     let result = match kind.as_str() {
         "thumb" => mc::shots::thumbnail(&state.paths, profile, name).map(|b| (b, "image/jpeg")),
         "full" => mc::shots::original(&state.paths, profile, name),
+        // Ícono de un mundo: /world/<perfil>/<carpeta>
+        "world" => mc::worlds::icon(&state.paths, profile, name).map(|b| (b, "image/png")),
         _ => return not_found(),
     };
     match result {
@@ -224,6 +226,8 @@ pub fn run() {
             commands::profile_stats,
             commands::modpack_search,
             commands::modpack_detail,
+            commands::worlds_list,
+            commands::open_worlds_dir,
             commands::modpack_summary,
             commands::modpack_file_summary,
             commands::modpack_install,

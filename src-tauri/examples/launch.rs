@@ -1,5 +1,7 @@
 //! Lanza un perfil EXISTENTE sin cuenta (solo desarrollo) y lo cierra al arrancar el sonido.
-//! No borra nada. cargo run --example launch -- <perfil>
+//! No borra nada. cargo run --example launch -- <perfil> [carpeta de un mundo]
+//! Con mundo entra directo (Quick Play) y lo cierra cuando arranca el server integrado: usar
+//! una copia del mundo, porque cortar el juego con el mundo abierto lo puede dañar.
 use std::sync::Arc;
 
 use quark_lib::mc::{install, launch, logxml::LogXml, paths::Paths, profiles};
@@ -12,7 +14,14 @@ async fn main() -> anyhow::Result<()> {
     let client = quark_lib::mc::download::client();
     let p = profiles::get(&paths, &id)?;
     let prep = install::prepare(&client, &paths, &p, Arc::new(|_| {})).await?;
-    let cmd = launch::build(&paths, &p, &prep, &launch::Auth::offline_dev("Player"));
+    let mut cmd = launch::build(&paths, &p, &prep, &launch::Auth::offline_dev("Player"));
+    let world = std::env::args().nth(2);
+    if let Some(w) = &world {
+        anyhow::ensure!(quark_lib::mc::worlds::exists(&paths, &id, w), "no existe el mundo {w}");
+        anyhow::ensure!(quark_lib::mc::worlds::quick_play_supported(&prep.version), "esta versión no tiene Quick Play");
+        cmd.args.extend(["--quickPlaySingleplayer".to_string(), w.clone()]);
+        eprintln!("Quick Play: {w}");
+    }
     eprintln!("Java: {}", cmd.java.display());
     let mut child = tokio::process::Command::new(&cmd.java)
         .args(&cmd.args)
@@ -33,7 +42,9 @@ async fn main() -> anyhow::Result<()> {
                     println!("OUT {l}");
                     if l.contains("Loading") && l.contains("mods") { eprintln!("{l}"); }
                     if l.contains("Incompatible") || l.contains("incompatible") || l.contains("Exception") && l.contains("FormattedException") { eprintln!("{l}"); }
-                    if l.contains("Sound engine started") { ok = true; break 'outer; }
+                    if world.is_some() && (l.contains("Starting integrated minecraft server") || l.contains("Preparing start region") || l.contains("Preparing spawn area")) { eprintln!("{l}"); }
+                    if world.is_some() && l.contains("joined the game") { eprintln!("{l}"); ok = true; break 'outer; }
+                    if world.is_none() && l.contains("Sound engine started") { ok = true; break 'outer; }
                 },
                 None => break 'outer,
             },

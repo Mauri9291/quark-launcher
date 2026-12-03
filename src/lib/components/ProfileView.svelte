@@ -6,6 +6,7 @@
   import ProfileIcon from "./ProfileIcon.svelte";
   import Readout from "./Readout.svelte";
   import Tesseract from "./Tesseract.svelte";
+  import WorldsList from "./WorldsList.svelte";
   import { api, type ContentKind, type JavaOptions, type JavaPreset, type JavaSource, type Profile } from "$lib/api";
   import { ago, loaderLabel, store } from "$lib/store.svelte";
   import { tick, untrack } from "svelte";
@@ -13,7 +14,7 @@
 
   let { p }: { p: Profile } = $props();
 
-  let tab = $state<"content" | "logs" | "settings">(untrack(() => store.profileTab));
+  let tab = $state<"worlds" | "content" | "logs" | "settings">(untrack(() => store.profileTab));
   // Un pedido de pestaña con este perfil ya abierto (por ejemplo, el registro tras un error).
   $effect(() => {
     void store.profileTabSeq;
@@ -230,6 +231,7 @@
   </div>
 
   <div class="tabs">
+    <button class="h-tab" class:active={tab === "worlds"} onclick={() => (tab = "worlds")}>{t("Mundos", "Worlds")}</button>
     <button class="h-tab" class:active={tab === "content"} onclick={() => (tab = "content")}>{t("Contenido", "Content")}</button>
     <button class="h-tab" class:active={tab === "logs"} onclick={() => (tab = "logs")}>{t("Registro", "Log")}</button>
     <button class="h-tab" class:active={tab === "settings"} onclick={() => (tab = "settings")}>{t("Ajustes", "Settings")}</button>
@@ -240,7 +242,9 @@
   </div>
 
   <div class="scroll">
-    {#if tab === "content"}
+    {#if tab === "worlds"}
+      <WorldsList {p} {busy} />
+    {:else if tab === "content"}
       <ContentList {p} bind:kind={contentKind} locked={busy} />
     {:else if tab === "logs"}
       {#if logs.length === 0}

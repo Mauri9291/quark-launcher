@@ -452,7 +452,19 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       if (args.profileId !== "survival") return [] as T;
       return Array.from({ length: 8 }, (_, i) => ({ name: `2026-11-${String(28 - i).padStart(2, "0")}_21.1${i}.04.png`, taken: Date.now() - i * 86400000 })) as T;
     case "open_screenshots_dir":
+    case "open_worlds_dir":
       return undefined as T;
+    case "worlds_list": {
+      // Vanilla 1.20.1 ("Creativo") sin mundos; el resto con tres; uno de versión vieja sin Quick Play.
+      const p = profiles.find((x) => x.id === args.profileId);
+      const day = 86400000;
+      const worlds = p?.loader === "vanilla" ? [] : [
+        { folder: "New World", name: "Base en la montaña", lastPlayed: Date.now() - 2 * 3600000, mode: "survival", hardcore: false, version: p?.mcVersion ?? null, icon: false },
+        { folder: "Creativo plano", name: "Creativo plano", lastPlayed: Date.now() - 3 * day, mode: "creative", hardcore: false, version: p?.mcVersion ?? null, icon: false },
+        { folder: "Hardcore 2", name: "Sin vidas", lastPlayed: Date.now() - 20 * day, mode: "survival", hardcore: true, version: "1.20.1", icon: false },
+      ];
+      return { worlds, quickPlay: p ? !p.mcVersion.startsWith("1.19") : null } as T;
+    }
     case "accounts_get":
       return structuredClone(accounts) as T;
     case "account_login":
