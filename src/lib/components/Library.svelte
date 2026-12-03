@@ -121,13 +121,18 @@
   const SHOT_MIN = 180, SHOT_GAP = 10;
   let shotsWidth = $state(0);
   const SHOTS_PREVIEW = $derived(shotsWidth ? Math.max(1, Math.floor((shotsWidth + SHOT_GAP) / (SHOT_MIN + SHOT_GAP))) : 5);
-  const visibleShots = $derived(showAllShots ? shots : shots.slice(0, SHOTS_PREVIEW));
+  // Solo la lista de este perfil: mientras llega la nueva (o si el perfil está instalando y no
+  // se pidió), las del perfil anterior se armaban con el id nuevo y salían rotas.
+  const heroShots = $derived(shotsFor === hero?.id ? shots : []);
+  const visibleShots = $derived(showAllShots ? heroShots : heroShots.slice(0, SHOTS_PREVIEW));
 
   $effect(() => {
     const id = hero?.id;
     // Al cerrar el juego puede haber capturas nuevas.
     const state = id ? store.task(id).state : null;
-    if (!id || state !== "stopped") return;
+    // También mientras instala (un modpack recién creado): si no, no mostraba ni el aviso de
+    // "todavía no hay capturas".
+    if (!id || state === "running" || state === "launching") return;
     api.listScreenshots(id).then((s) => {
       if (hero?.id !== id) return;
       if (shotsFor !== id) showAllShots = false;
@@ -221,11 +226,11 @@
       <div class="bar shots-bar">
         <h2>{t("Capturas", "Screenshots")}</h2>
         <span class="muted small">{t(`de ${hero.name}`, `of ${hero.name}`)}</span>
-        {#if shots.length}<span class="h-readout dim">{shots.length}</span>{/if}
+        {#if heroShots.length}<span class="h-readout dim">{heroShots.length}</span>{/if}
         <div class="spacer"></div>
         <button class="btn-txt" onclick={() => api.openScreenshotsDir(hero.id)}><Icon name="folder" size={13} />{t("Abrir carpeta", "Open folder")}</button>
       </div>
-      {#if shotsFor === hero.id && shots.length === 0}
+      {#if shotsFor === hero.id && heroShots.length === 0}
         <div class="no-shots">
           <span class="h-ghost-icon static"><Icon name="image" size={20} /></span>
           <p class="sub">{t("Todavía no hay capturas en este perfil. Adentro del juego se sacan con", "No screenshots in this profile yet. In game, take them with")} <b>F2</b>.</p>
@@ -239,9 +244,9 @@
             </button>
           {/each}
         </div>
-        {#if shots.length > SHOTS_PREVIEW}
+        {#if heroShots.length > SHOTS_PREVIEW}
           <button class="h-more" onclick={() => (showAllShots = !showAllShots)}>
-            {showAllShots ? t("Ver menos", "Show less") : t(`Ver más (${shots.length - SHOTS_PREVIEW})`, `Show more (${shots.length - SHOTS_PREVIEW})`)}
+            {showAllShots ? t("Ver menos", "Show less") : t(`Ver más (${heroShots.length - SHOTS_PREVIEW})`, `Show more (${heroShots.length - SHOTS_PREVIEW})`)}
           </button>
         {/if}
       {/if}
@@ -257,7 +262,7 @@
 </section>
 
 {#if viewer !== null && hero}
-  <ShotViewer profileId={hero.id} {shots} bind:index={viewer} onclose={() => (viewer = null)} onfolder={() => api.openScreenshotsDir(hero.id)} />
+  <ShotViewer profileId={hero.id} shots={heroShots} bind:index={viewer} onclose={() => (viewer = null)} onfolder={() => api.openScreenshotsDir(hero.id)} />
 {/if}
 
 <style>
