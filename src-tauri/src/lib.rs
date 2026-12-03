@@ -1,3 +1,4 @@
+pub mod accounts;
 mod auth;
 mod commands;
 pub mod mc;

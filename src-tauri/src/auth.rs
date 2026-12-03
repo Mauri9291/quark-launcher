@@ -30,35 +30,7 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 // Tipos
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum AccountStatus {
-    /// Tiene Minecraft Java y se puede jugar.
-    Ready,
-    /// Microsoft y Xbox andan; falta que Mojang apruebe la app (403).
-    PendingMojang,
-    /// La cuenta no tiene Minecraft Java.
-    NoGame,
-}
-
-/// Lo que se guarda en disco (`account.json`). Sin tokens.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Account {
-    pub gamertag: String,
-    pub xuid: String,
-    pub status: AccountStatus,
-    pub mc_uuid: Option<String>,
-    pub mc_name: Option<String>,
-    pub skin_url: Option<String>,
-    pub updated_at: u64,
-}
-
-impl Account {
-    pub fn display_name(&self) -> &str {
-        self.mc_name.as_deref().unwrap_or(&self.gamertag)
-    }
-}
+pub use crate::accounts::{Account, AccountStatus};
 
 /// Token de Minecraft en memoria.
 #[derive(Debug, Clone)]
@@ -382,6 +354,7 @@ pub async fn chain(
     on_step(Step { step: "xbox", state: "done" });
 
     let mut account = Account {
+        id: xuid.clone(),
         gamertag,
         xuid,
         status: AccountStatus::PendingMojang,
@@ -437,6 +410,7 @@ pub async fn chain(
         .and_then(|s| s["url"].as_str())
         .map(Into::into);
     account.status = AccountStatus::Ready;
+    account.id = crate::accounts::final_id(&account);
     on_step(Step { step: "profile", state: "done" });
     Ok((account, Some(session)))
 }
