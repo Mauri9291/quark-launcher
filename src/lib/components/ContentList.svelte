@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   // Contenido de un perfil: activar, quitar, elegir versión y buscar/aplicar actualizaciones.
   import Icon from "./Icon.svelte";
   import { api, IRIS_ID, irisState, modIconUrl, type ContentItem, type ContentKind, type ContentUpdate, type Profile, type VersionOpt } from "$lib/api";
@@ -17,9 +18,9 @@
   // Vanilla solo admite resource packs.
   const tabs = $derived(p.loader === "vanilla" ? KIND_TABS.filter((t) => t.key === "resourcepack") : KIND_TABS);
   const EMPTY: Record<ContentKind, string> = {
-    mod: "Todavía no tiene mods. Buscalos en Explorar: las dependencias se instalan solas.",
-    resourcepack: "Todavía no tiene resource packs.",
-    shader: "Todavía no tiene shaders.",
+    get mod() { return t("Todavía no tiene mods. Buscalos en Explorar: las dependencias se instalan solas.", "No mods yet. Find them in Explore: dependencies install by themselves."); },
+    get resourcepack() { return t("Todavía no tiene resource packs.", "No resource packs yet."); },
+    get shader() { return t("Todavía no tiene shaders.", "No shaders yet."); },
   };
   const count = (k: ContentKind) => items.filter((i) => i.kind === k).length;
   const pendingOf = (k: ContentKind) => (updates ? items.filter((i) => i.kind === k && updates![i.projectId] && !updates![i.projectId].blocked).length : 0);
@@ -72,11 +73,11 @@
     try {
       if (iris === "off") {
         await api.contentToggle(p.id, IRIS_ID, true);
-        note = "Iris activado.";
+        note = t("Iris activado.", "Iris enabled.");
       } else {
         const done = await api.modrinthInstall(p.id, IRIS_ID);
         const extra = done.filter((t) => !t.startsWith("Iris"));
-        note = extra.length ? `Iris instalado, con ${extra.join(", ")}.` : "Iris instalado.";
+        note = extra.length ? t(`Iris instalado, con ${extra.join(", ")}.`, `Iris installed, with ${extra.join(", ")}.`) : t("Iris instalado.", "Iris installed.");
       }
       await load();
     } catch (e) {
@@ -140,10 +141,10 @@
   /** "hace 5 min", "hace 2 h"… para la última comprobación. */
   function hace(ms: number): string {
     const s = (Date.now() - ms) / 1000;
-    if (s < 90) return "recién";
-    if (s < 3600) return `hace ${Math.round(s / 60)} min`;
-    if (s < 86400) return `hace ${Math.round(s / 3600)} h`;
-    return `hace ${Math.round(s / 86400)} d`;
+    if (s < 90) return t("recién", "just now");
+    if (s < 3600) return t(`hace ${Math.round(s / 60)} min`, `${Math.round(s / 60)} min ago`);
+    if (s < 86400) return t(`hace ${Math.round(s / 3600)} h`, `${Math.round(s / 3600)} h ago`);
+    return t(`hace ${Math.round(s / 86400)} d`, `${Math.round(s / 86400)} d ago`);
   }
 
   /** `strict` = actualización ofrecida: si ahora choca (por algo que cambió después de comprobar), no se aplica. */
@@ -154,14 +155,14 @@
     const prev = { id: it.versionId, number: it.versionNumber };
     try {
       const res = await api.contentSetVersion(p.id, it.projectId, versionId, strict);
-      if (res.added.length) note = `${it.title} necesitaba ${res.added.join(", ")}: se instaló también.`;
+      if (res.added.length) note = t(`${it.title} necesitaba ${res.added.join(", ")}: se instaló también.`, `${it.title} needed ${res.added.join(", ")}: it was installed too.`);
       if (res.warning) {
         store.banner = {
           kind: "warn",
-          text: `${res.warning}. Puede que el juego no arranque.`,
+          text: t(`${res.warning}. Puede que el juego no arranque.`, `${res.warning}. The game may not start.`),
           // Volver a la versión que estaba antes del cambio.
           action: {
-            label: `Revertir a ${prev.number}`,
+            label: t(`Revertir a ${prev.number}`, `Revert to ${prev.number}`),
             run: async () => {
               const cur = items.find((i) => i.projectId === it.projectId);
               if (cur) await setVersion(cur, prev.id);
@@ -176,7 +177,7 @@
       for (const k of Object.keys(versions)) if (k.startsWith(it.projectId + ":")) delete versions[k];
       await load();
     } catch (e) {
-      store.banner = { kind: "warn", text: strict ? `${it.title} no se actualizó: ${e}. No se tocó nada.` : String(e) };
+      store.banner = { kind: "warn", text: strict ? t(`${it.title} no se actualizó: ${e}. No se tocó nada.`, `${it.title} wasn’t updated: ${e}. Nothing was changed.`) : String(e) };
     } finally {
       busy[it.projectId] = false;
     }
@@ -204,7 +205,7 @@
     }
     applyingAll = false;
     note = ok ? `${ok} ${ok === 1 ? "actualizado" : "actualizados"}.` : null;
-    if (skipped.length) store.banner = { kind: "warn", text: `No se actualizaron para no romper el perfil: ${skipped.join("; ")}.` };
+    if (skipped.length) store.banner = { kind: "warn", text: t(`No se actualizaron para no romper el perfil: ${skipped.join("; ")}.`, `Not updated so the profile doesn’t break: ${skipped.join("; ")}.`) };
     await load();
     // Lo que quedó cambió: volver a comprobar contra el estado nuevo.
     if (ok) check(true);
@@ -250,18 +251,18 @@
 
 <div class="bar">
   <div class="h-segment kinds" role="tablist">
-    {#each tabs as t (t.key)}
-      <button class="h-segment-btn" class:active={kind === t.key} role="tab" aria-selected={kind === t.key} onclick={() => { kind = t.key; note = null; }}>
-        {t.label}<span class="n">{count(t.key)}</span>{#if pendingOf(t.key)}<span class="h-led" title="{pendingOf(t.key)} con actualización"></span>{/if}
+    {#each tabs as tb (tb.key)}
+      <button class="h-segment-btn" class:active={kind === tb.key} role="tab" aria-selected={kind === tb.key} onclick={() => { kind = tb.key; note = null; }}>
+        {tb.label}<span class="n">{count(tb.key)}</span>{#if pendingOf(tb.key)}<span class="h-led" title={t(`${pendingOf(tb.key)} con actualización`, `${pendingOf(tb.key)} with an update`)}></span>{/if}
       </button>
     {/each}
   </div>
   <div class="spacer"></div>
   {#if items.length}
-    <label class="h-search"><Icon name="search" size={13} /><input placeholder="Buscar en el perfil" bind:value={filter} /></label>
-    {#if checkedAt && !checking}<span class="checked" title="Se vuelve a comprobar solo cada 6 horas">Revisado {hace(checkedAt)}</span>{/if}
-    <button class="btn-txt" disabled={checking || applyingAll} onclick={() => check(true)} title="Consultar Modrinth ahora">
-      <Icon name="refresh" size={13} stroke={2} />{checking ? "Buscando…" : "Buscar actualizaciones"}
+    <label class="h-search"><Icon name="search" size={13} /><input placeholder={t("Buscar en el perfil", "Search in profile")} bind:value={filter} /></label>
+    {#if checkedAt && !checking}<span class="checked" title={t("Se vuelve a comprobar solo cada 6 horas", "Checked again by itself every 6 hours")}>{t("Revisado", "Checked")} {hace(checkedAt)}</span>{/if}
+    <button class="btn-txt" disabled={checking || applyingAll} onclick={() => check(true)} title={t("Consultar Modrinth ahora", "Check Modrinth now")}>
+      <Icon name="refresh" size={13} stroke={2} />{checking ? t("Buscando…", "Checking…") : t("Buscar actualizaciones", "Check for updates")}
     </button>
   {/if}
 </div>
@@ -269,10 +270,10 @@
 {#if kind === "shader" && p.loader !== "vanilla" && iris !== "ok"}
   <div class="iris">
     <Icon name="warn" size={14} />
-    <span>{iris === "off" ? "Iris está desactivado: los shaders no se van a ver." : "Los shaders necesitan el mod Iris, y este perfil no lo tiene."}</span>
+    <span>{iris === "off" ? t("Iris está desactivado: los shaders no se van a ver.", "Iris is disabled: shaders won’t show.") : t("Los shaders necesitan el mod Iris, y este perfil no lo tiene.", "Shaders need the Iris mod, and this profile doesn’t have it.")}</span>
     <span class="spacer"></span>
     <button class="btn-txt" disabled={irisBusy} onclick={fixIris}>
-      {#if iris === "off"}{irisBusy ? "Activando…" : "Activar Iris"}{:else}<Icon name="download" size={13} stroke={2} />{irisBusy ? "Instalando…" : "Instalar Iris"}{/if}
+      {#if iris === "off"}{irisBusy ? t("Activando…", "Enabling…") : t("Activar Iris", "Enable Iris")}{:else}<Icon name="download" size={13} stroke={2} />{irisBusy ? t("Instalando…", "Installing…") : t("Instalar Iris", "Install Iris")}{/if}
     </button>
   </div>
 {/if}
@@ -280,7 +281,7 @@
 {#if ofKind.length === 0}
   {#if note}<p class="note">{note}</p>{/if}
   <p class="sub">
-    {p.loader === "vanilla" ? "Este perfil es Vanilla: se le pueden agregar resource packs. Para mods y shaders, creá un perfil con Fabric o NeoForge." : EMPTY[kind]}
+    {p.loader === "vanilla" ? t("Este perfil es Vanilla: se le pueden agregar resource packs. Para mods y shaders, creá un perfil con Fabric o NeoForge.", "This profile is Vanilla: you can add resource packs. For mods and shaders, create a profile with Fabric or NeoForge.") : EMPTY[kind]}
   </p>
 {:else}
   <!-- Con la comprobación automática, "todo al día" lo dice el "Revisado hace…" de arriba. -->
@@ -288,17 +289,17 @@
     <div class="upd-row" class:quiet={pending.length === 0}>
       <span class="h-led" class:off={pending.length === 0}></span>
       {#if pending.length === 0}
-        <span>{blockedCount ? "No hay actualizaciones que anden con tus mods." : "Todo al día."}</span>
+        <span>{blockedCount ? t("No hay actualizaciones que anden con tus mods.", "No updates work with your mods.") : t("Todo al día.", "All up to date.")}</span>
       {:else}
         <span>
-          <b>{pending.length} {pending.length === 1 ? "actualización" : "actualizaciones"}</b>
-          <span class="muted"> · {pending.slice(0, 3).map((i) => i.title).join(", ")}{pending.length > 3 ? ` y ${pending.length - 3} más` : ""}</span>
+          <b>{pending.length} {pending.length === 1 ? t("actualización", "update") : t("actualizaciones", "updates")}</b>
+          <span class="muted"> · {pending.slice(0, 3).map((i) => i.title).join(", ")}{pending.length > 3 ? t(` y ${pending.length - 3} más`, ` and ${pending.length - 3} more`) : ""}</span>
         </span>
-        {#if blockedCount}<span class="blk">{blockedCount} sin versión compatible</span>{/if}
+        {#if blockedCount}<span class="blk">{blockedCount} {t("sin versión compatible", "with no compatible version")}</span>{/if}
         <span class="spacer"></span>
         {#if stable.length}
           <button class="btn-txt" disabled={applyingAll} onclick={updateAll}>
-            {applyingAll ? "Actualizando…" : stable.length === pending.length ? "Actualizar todo" : `Actualizar estables (${stable.length})`}
+            {applyingAll ? t("Actualizando…", "Updating…") : stable.length === pending.length ? t("Actualizar todo", "Update all") : t(`Actualizar estables (${stable.length})`, `Update stable (${stable.length})`)}
           </button>
         {/if}
       {/if}
@@ -306,7 +307,7 @@
   {/if}
   {#if note}<p class="note">{note}</p>{/if}
 
-  <div class="head lbl"><span></span><span>Nombre</span><span>Autor</span><span>Versión</span><span>Publicada</span><span></span><span></span></div>
+  <div class="head lbl"><span></span><span>{t("Nombre", "Name")}</span><span>{t("Autor", "Author")}</span><span>{t("Versión", "Version")}</span><span>{t("Publicada", "Published")}</span><span></span><span></span></div>
   <div class="mods">
     {#each list as it (it.projectId)}
       {@const up = updates?.[it.projectId]}
@@ -315,41 +316,41 @@
         <div class="mname">
           <div class="t">
             <span>{it.title}</span>
-            <button class="web" title="Ver en Modrinth" aria-label="Ver {it.title} en Modrinth" onclick={() => api.openModrinth(it.projectId)}><Icon name="external" size={12} /></button>
+            <button class="web" title={t("Ver en Modrinth", "View on Modrinth")} aria-label={t(`Ver ${it.title} en Modrinth`, `View ${it.title} on Modrinth`)} onclick={() => api.openModrinth(it.projectId)}><Icon name="external" size={12} /></button>
           </div>
           {#if up?.blocked}
-            <div class="mod-blk" title="La más nueva ({up.blocked}). Quark no la ofrece para no romper el perfil.">
+            <div class="mod-blk" title={t(`La más nueva (${up.blocked}). Quark no la ofrece para no romper el perfil.`, `The newest (${up.blocked}). Quark doesn’t offer it so the profile doesn’t break.`)}>
               <Icon name="warn" size={12} />Sin actualización compatible
             </div>
           {:else if up}
-            <button class="mod-up" disabled={busy[it.projectId]} onclick={() => setVersion(it, up.versionId, true)} title={up.skipped ? `Actualizar a ${up.versionNumber}. Se salteó la ${up.skipped}.` : `Actualizar a ${up.versionNumber}`}>
-              <span class="h-led"></span>{busy[it.projectId] ? "Actualizando…" : `Actualizar a ${up.versionNumber}`}
+            <button class="mod-up" disabled={busy[it.projectId]} onclick={() => setVersion(it, up.versionId, true)} title={up.skipped ? t(`Actualizar a ${up.versionNumber}. Se salteó la ${up.skipped}.`, `Update to ${up.versionNumber}. Skipped ${up.skipped}.`) : t(`Actualizar a ${up.versionNumber}`, `Update to ${up.versionNumber}`)}>
+              <span class="h-led"></span>{busy[it.projectId] ? t("Actualizando…", "Updating…") : t(`Actualizar a ${up.versionNumber}`, `Update to ${up.versionNumber}`)}
               {#if CHANNEL[up.channel]}<span class="chan">{CHANNEL[up.channel]}</span>{/if}
             </button>
           {:else}
-            <div class="sub small">{KIND_LABEL[it.kind] ?? it.kind}{it.dependency ? " · dependencia" : ""}</div>
+            <div class="sub small">{KIND_LABEL[it.kind] ?? it.kind}{it.dependency ? t(" · dependencia", " · dependency") : ""}</div>
           {/if}
         </div>
 
         <span class="cell author" title={it.author ?? ""}>{it.author ?? "—"}</span>
 
         <div class="h-select compact vsel">
-          <button class="h-select-btn" class:open={menuFor === it.projectId} disabled={busy[it.projectId]} onclick={() => openMenu(it)} title="Elegir versión">
-            <span class="vtxt">{busy[it.projectId] && !up ? "Cambiando…" : it.versionNumber}</span>
+          <button class="h-select-btn" class:open={menuFor === it.projectId} disabled={busy[it.projectId]} onclick={() => openMenu(it)} title={t("Elegir versión", "Pick version")}>
+            <span class="vtxt">{busy[it.projectId] && !up ? t("Cambiando…", "Changing…") : it.versionNumber}</span>
             <span class="h-select-chev"><Icon name="chev" size={12} /></span>
           </button>
           {#if menuFor === it.projectId}
             <div class="h-select-menu vmenu" role="listbox">
               <div class="vlist">
                 {#if !versions[vkey(it.projectId)]}
-                  <p class="sub pad">Cargando versiones…</p>
+                  <p class="sub pad">{t("Cargando versiones…", "Loading versions…")}</p>
                 {:else if versions[vkey(it.projectId)] === "error"}
-                  <p class="sub pad">No se pudo consultar Modrinth.</p>
+                  <p class="sub pad">{t("No se pudo consultar Modrinth.", "Couldn’t reach Modrinth.")}</p>
                 {:else}
                   {@const vs = versions[vkey(it.projectId)] as VersionOpt[]}
                   {#each vs as v (v.id)}
                     <button class="h-select-opt" class:active={v.id === it.versionId} class:other={!v.compatible} role="option" aria-selected={v.id === it.versionId}
-                      title={v.compatible ? "" : `Publicada para Minecraft ${v.gameVersions.join(", ")}: puede no andar en ${p.mcVersion}`}
+                      title={v.compatible ? "" : t(`Publicada para Minecraft ${v.gameVersions.join(", ")}: puede no andar en ${p.mcVersion}`, `Published for Minecraft ${v.gameVersions.join(", ")}: may not work on ${p.mcVersion}`)}
                       onclick={() => setVersion(it, v.id)}>
                       <span class="vnum">{v.versionNumber}</span>
                       {#if !v.compatible}<span class="mcv">MC {v.gameVersions[v.gameVersions.length - 1] ?? "?"}</span>{:else if CHANNEL[v.channel]}<span class="chan">{CHANNEL[v.channel]}</span>{:else}<span></span>{/if}
@@ -357,20 +358,20 @@
                       {#if v.id === it.versionId}<Icon name="check" size={13} />{:else}<span></span>{/if}
                     </button>
                   {:else}
-                    <p class="sub pad">{showAll ? `Modrinth no tiene versiones para ${loaderLabel(p)}.` : `No hay otras versiones para ${p.mcVersion}.`}</p>
+                    <p class="sub pad">{showAll ? t(`Modrinth no tiene versiones para ${loaderLabel(p)}.`, `Modrinth has no versions for ${loaderLabel(p)}.`) : t(`No hay otras versiones para ${p.mcVersion}.`, `No other versions for ${p.mcVersion}.`)}</p>
                   {/each}
                 {/if}
               </div>
               <button class="vall" onclick={() => toggleAll(it.projectId)}>
-                {showAll ? `Solo las de Minecraft ${p.mcVersion}` : "Mostrar todas las versiones"}
+                {showAll ? t(`Solo las de Minecraft ${p.mcVersion}`, `Only Minecraft ${p.mcVersion}`) : t("Mostrar todas las versiones", "Show all versions")}
               </button>
             </div>
           {/if}
         </div>
 
         <span class="cell date" title={it.published ?? ""}>{fecha(it.published) || "—"}</span>
-        <button class="h-toggle" role="switch" aria-checked={it.enabled} aria-label="Activar {it.title}" onclick={() => toggle(it)}></button>
-        <button class="h-ghost-icon del" title="Quitar" aria-label="Quitar {it.title}" onclick={() => remove(it)}><Icon name="trash" size={15} /></button>
+        <button class="h-toggle" role="switch" aria-checked={it.enabled} aria-label={t(`Activar ${it.title}`, `Enable ${it.title}`)} onclick={() => toggle(it)}></button>
+        <button class="h-ghost-icon del" title={t("Quitar", "Remove")} aria-label={t(`Quitar ${it.title}`, `Remove ${it.title}`)} onclick={() => remove(it)}><Icon name="trash" size={15} /></button>
       </div>
     {/each}
   </div>

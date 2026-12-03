@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "$lib/i18n.svelte";
   // Ficha de un modpack: descripción y galería de Modrinth, versión del pack, mods que trae y
   // qué se va a instalar. También sirve para un .mrpack local (sin descripción ni galería).
   import Icon from "./Icon.svelte";
@@ -72,10 +73,10 @@
   function ago(iso: string): string {
     const d = (Date.now() - new Date(iso).getTime()) / 86400000;
     if (!isFinite(d)) return "";
-    if (d < 1) return "actualizado hoy";
-    if (d < 2) return "actualizado ayer";
-    if (d < 60) return `actualizado hace ${Math.round(d)} días`;
-    return `actualizado hace ${Math.round(d / 30)} meses`;
+    if (d < 1) return t("actualizado hoy", "updated today");
+    if (d < 2) return t("actualizado ayer", "updated yesterday");
+    if (d < 60) return t(`actualizado hace ${Math.round(d)} días`, `updated ${Math.round(d)} days ago`);
+    return t(`actualizado hace ${Math.round(d / 30)} meses`, `updated ${Math.round(d / 30)} months ago`);
   }
   function size(bytes: number): string {
     return bytes >= 1e9 ? `${(bytes / 1073741824).toFixed(1).replace(".", ",")} GB` : `${Math.max(1, Math.round(bytes / 1048576))} MB`;
@@ -118,14 +119,14 @@
 <svelte:window onkeydown={onKey} onclick={(e) => menuOpen && !(e.target as Element).closest(".vsel") && (menuOpen = false)} />
 
 <div class="top">
-  <button class="h-ghost-icon" aria-label="Volver a la lista" title="Volver" onclick={onback}><Icon name="back" size={15} /></button>
+  <button class="h-ghost-icon" aria-label={t("Volver a la lista", "Back to the list")} title={t("Volver", "Back")} onclick={onback}><Icon name="back" size={15} /></button>
   {#if detail?.iconUrl}<img class="ico" src={detail.iconUrl} alt="" />{:else}<span class="pico" style="--s:60px;--h:{((title.charCodeAt(0) || 80) * 37) % 360}">{title[0] ?? "?"}</span>{/if}
   <div class="meta">
-    <h2 id="np-title">{title || (error ? "No se pudo cargar" : "Cargando…")}</h2>
+    <h2 id="np-title">{title || (error ? t("No se pudo cargar", "Couldn’t load") : t("Cargando…", "Loading…"))}</h2>
     {#if detail}
-      <span class="sub">de {detail.author || "?"} · {compact(detail.downloads)} descargas · {ago(detail.updated)}</span>
+      <span class="sub">{t("de", "by")} {detail.author || "?"} · {compact(detail.downloads)} {t("descargas", "downloads")} · {ago(detail.updated)}</span>
     {:else if file}
-      <span class="sub">Desde archivo · {file.name}</span>
+      <span class="sub">{t("Desde archivo", "From file")} · {file.name}</span>
     {/if}
     <span class="chips">
       {#if summary}
@@ -159,17 +160,17 @@
       </div>
     {/if}
     <div class="inst">
-      {#if blockedBy}<span class="src warn">Necesita {blockedBy} · pronto</span>{/if}
-      <button class="h-primary wide" disabled={!!blockedBy || installing || (!file && !versionId)} onclick={install}>{installing ? "Preparando…" : "Instalar"}</button>
+      {#if blockedBy}<span class="src warn">{t(`Necesita ${blockedBy} · pronto`, `Needs ${blockedBy} · soon`)}</span>{/if}
+      <button class="h-primary wide" disabled={!!blockedBy || installing || (!file && !versionId)} onclick={install}>{installing ? t("Preparando…", "Preparing…") : t("Instalar", "Install")}</button>
     </div>
-    <button class="h-ghost-icon" aria-label="Cerrar" onclick={onclose}><Icon name="close" size={14} /></button>
+    <button class="h-ghost-icon" aria-label={t("Cerrar", "Close")} onclick={onclose}><Icon name="close" size={14} /></button>
   </div>
 </div>
 
 <div class="tabs">
   {#if detail}
-    <button class="h-tab" class:active={tab === "desc"} onclick={() => (tab = "desc")}>Descripción</button>
-    <button class="h-tab" class:active={tab === "gallery"} onclick={() => (tab = "gallery")} disabled={!detail.gallery.length}>Galería<span class="n">{detail.gallery.length}</span></button>
+    <button class="h-tab" class:active={tab === "desc"} onclick={() => (tab = "desc")}>{t("Descripción", "Description")}</button>
+    <button class="h-tab" class:active={tab === "gallery"} onclick={() => (tab = "gallery")} disabled={!detail.gallery.length}>{t("Galería", "Gallery")}<span class="n">{detail.gallery.length}</span></button>
   {/if}
   <button class="h-tab" class:active={tab === "mods"} onclick={() => (tab = "mods")}>Mods{#if summary}<span class="n">{summary.mods.length}</span>{/if}</button>
 </div>
@@ -177,14 +178,14 @@
 <div class="body">
   <div class="main">
     {#if error}
-      <div class="retry"><p class="err">{error}</p><button class="btn-txt" onclick={loadDetail}><Icon name="refresh" size={13} />Reintentar</button></div>
+      <div class="retry"><p class="err">{error}</p><button class="btn-txt" onclick={loadDetail}><Icon name="refresh" size={13} />{t("Reintentar", "Retry")}</button></div>
     {:else if tab === "desc"}
       {#if detail}
         <!-- HTML saneado en Rust (ammonia) -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="md selectable" onclick={onDescClick}>{@html detail.bodyHtml}</div>
       {:else}
-        <p class="sub">Cargando la ficha…</p>
+        <p class="sub">{t("Cargando la ficha…", "Loading details…")}</p>
       {/if}
     {:else if tab === "gallery" && detail}
       <div class="gal">
@@ -198,26 +199,26 @@
           {#each summary.mods as m (m)}<span>{m.replace(/\.jar$/, "")}</span>{/each}
         </div>
       {:else if summaryError}
-        <div class="retry"><p class="err">{summaryError}</p><button class="btn-txt" onclick={loadSummary}><Icon name="refresh" size={13} />Reintentar</button></div>
+        <div class="retry"><p class="err">{summaryError}</p><button class="btn-txt" onclick={loadSummary}><Icon name="refresh" size={13} />{t("Reintentar", "Retry")}</button></div>
       {:else}
-        <p class="sub">Leyendo el modpack…</p>
+        <p class="sub">{t("Leyendo el modpack…", "Reading the modpack…")}</p>
       {/if}
     {/if}
   </div>
 
   <aside class="facts">
-    <span class="lbl">Al instalar</span>
+    <span class="lbl">{t("Al instalar", "On install")}</span>
     {#if summary}
       <div class="fact"><span>Minecraft</span><b>{summary.minecraft}</b></div>
-      <div class="fact"><span>Cargador</span><b>{loaderName(summary.loader)}{summary.loaderVersion ? ` ${summary.loaderVersion}` : ""}</b></div>
+      <div class="fact"><span>{t("Cargador", "Loader")}</span><b>{loaderName(summary.loader)}{summary.loaderVersion ? ` ${summary.loaderVersion}` : ""}</b></div>
       <div class="fact"><span>Mods</span><b>{summary.mods.length}</b></div>
-      <div class="fact"><span>Descarga</span><b>~ {size(summary.downloadBytes)}</b></div>
+      <div class="fact"><span>{t("Descarga", "Download")}</span><b>~ {size(summary.downloadBytes)}</b></div>
       <div class="fact"><span>RAM</span><b>{summary.ramMb / 1024} GB</b></div>
     {:else if summaryError}
-      <p class="err small">No se pudo leer el modpack.</p>
-      <button class="btn-txt" onclick={loadSummary}><Icon name="refresh" size={13} />Reintentar</button>
+      <p class="err small">{t("No se pudo leer el modpack.", "Couldn’t read the modpack.")}</p>
+      <button class="btn-txt" onclick={loadSummary}><Icon name="refresh" size={13} />{t("Reintentar", "Retry")}</button>
     {:else}
-      <p class="sub small">Leyendo el modpack…</p>
+      <p class="sub small">{t("Leyendo el modpack…", "Reading the modpack…")}</p>
     {/if}
   </aside>
 </div>
