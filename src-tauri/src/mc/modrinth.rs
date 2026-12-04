@@ -405,6 +405,15 @@ pub(crate) const MAX_TRIES: usize = 8;
 /// Versiones para la versión de Minecraft y el cargador del perfil, ordenadas para elegir:
 /// primero las estables (de la más nueva a la más vieja), después las beta y alfa.
 async fn candidates(client: &reqwest::Client, project: &str, kind: &str, profile: &Profile) -> Result<Vec<Value>> {
+    let arr = candidate_list(client, project, kind, profile).await?;
+    if arr.is_empty() {
+        bail!("No hay una versión para Minecraft {} con {}", profile.mc_version, profile.loader);
+    }
+    Ok(arr)
+}
+
+/// Como `candidates`, pero sin versiones no es un error (lista vacía).
+pub(crate) async fn candidate_list(client: &reqwest::Client, project: &str, kind: &str, profile: &Profile) -> Result<Vec<Value>> {
     let loaders = serde_json::to_string(&loaders_for(kind, profile)?)?;
     let games = serde_json::to_string(&[&profile.mc_version])?;
     let url = format!("{API}/project/{project}/version?loaders={}&game_versions={}", enc(&loaders), enc(&games));
@@ -413,9 +422,6 @@ async fn candidates(client: &reqwest::Client, project: &str, kind: &str, profile
         let rel = |v: &Value| v["version_type"] == "release";
         rel(b).cmp(&rel(a)).then(b["date_published"].as_str().cmp(&a["date_published"].as_str()))
     });
-    if arr.is_empty() {
-        bail!("No hay una versión para Minecraft {} con {}", profile.mc_version, profile.loader);
-    }
     Ok(arr)
 }
 

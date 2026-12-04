@@ -39,6 +39,11 @@ pub fn system_language() -> &'static str {
 
 /// Mensajes del backend: español (como está en el código) → inglés. Mismo orden de `{…}`.
 const TABLE: &[(&str, &str)] = &[
+    // Cambio de versión
+    ("Este perfil es un modpack: la versión la define el pack", "This profile is a modpack: the pack decides the version"),
+    ("El perfil ya está en Minecraft {}", "The profile is already on Minecraft {}"),
+    ("No existe la versión {}", "Version {} doesn't exist"),
+    ("El perfil cambió, volvé a revisar", "The profile changed, check again"),
     // Copias de mundos
     ("No existe el mundo {}", "The world {} doesn't exist"),
     ("No se pudo copiar el mundo {}", "Couldn't copy the world {}"),

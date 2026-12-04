@@ -29,3 +29,5 @@ pub mod stats;
 pub mod version;
 pub mod worlds;
 pub mod backups;
+pub mod loaders;
+pub mod vchange;

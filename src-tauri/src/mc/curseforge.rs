@@ -295,7 +295,7 @@ async fn files(id: u64, mc: Option<&str>, loader: Option<u32>) -> Result<Vec<Val
 
 /// Archivos para el perfil: mods con su cargador (Quilt prueba Quilt y después Fabric); el resto
 /// por versión de Minecraft (los shaders, si no hay, sin versión: muchos no marcan cada una).
-async fn candidates(id: u64, kind: &str, p: &Profile) -> Result<Vec<Value>> {
+pub(crate) async fn candidates(id: u64, kind: &str, p: &Profile) -> Result<Vec<Value>> {
     if kind == "mod" {
         if p.loader == "vanilla" {
             bail!("Los mods necesitan un perfil con un cargador de mods (Fabric, Quilt, Forge o NeoForge)");
@@ -314,7 +314,7 @@ async fn candidates(id: u64, kind: &str, p: &Profile) -> Result<Vec<Value>> {
 }
 
 /// Estables primero (de la más nueva a la más vieja), después beta y alfa.
-fn by_preference(list: &[Value]) -> Vec<&Value> {
+pub(crate) fn by_preference(list: &[Value]) -> Vec<&Value> {
     let mut v: Vec<&Value> = list.iter().collect();
     v.sort_by_key(|f| f["releaseType"].as_u64().unwrap_or(1));
     v
@@ -361,7 +361,7 @@ fn website(m: &Value) -> String {
     m["links"]["websiteUrl"].as_str().unwrap_or("https://www.curseforge.com/minecraft").to_string()
 }
 
-fn version_label(file: &Value) -> String {
+pub(crate) fn version_label(file: &Value) -> String {
     let d = s(&file["displayName"]);
     if d.is_empty() { s(&file["fileName"]) } else { d }
 }

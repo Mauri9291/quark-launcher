@@ -241,6 +241,7 @@ pub fn run() {
             commands::worlds_list,
             commands::open_worlds_dir,
             commands::worlds_pin,
+            commands::version_change_plan,
             commands::backups_list,
             commands::backup_create,
             commands::backup_restore,

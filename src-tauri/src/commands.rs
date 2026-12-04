@@ -5,7 +5,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::mc::{cfpack, curseforge, fabric, install, modrinth, servers, shots, launch, logxml, paths, profiles, version, worlds};
+use crate::mc::{cfpack, curseforge, install, modrinth, servers, shots, launch, logxml, paths, profiles, version, worlds};
 use crate::accounts;
 use crate::auth::{self, Account, AccountStatus};
 use crate::{AppState, Running};
@@ -65,13 +65,18 @@ pub fn app_info(state: State<AppState>) -> AppInfo {
 
 #[tauri::command]
 pub async fn list_versions(state: State<'_, AppState>) -> Res<version::Manifest> {
+    manifest(&state).await.map_err(err)
+}
+
+/// Manifest de Mojang, cacheado `MANIFEST_TTL`.
+async fn manifest(state: &AppState) -> anyhow::Result<version::Manifest> {
     let mut cache = state.manifest.lock().await;
     if let Some((at, m)) = cache.as_ref() {
         if at.elapsed() < MANIFEST_TTL {
             return Ok(m.clone());
         }
     }
-    let m = version::fetch_manifest(&state.http).await.map_err(err)?;
+    let m = version::fetch_manifest(&state.http).await?;
     *cache = Some((std::time::Instant::now(), m.clone()));
     Ok(m)
 }
@@ -102,14 +107,7 @@ pub async fn loader_mc_versions(state: State<'_, AppState>, loader: String) -> R
 #[tauri::command]
 pub async fn create_profile(state: State<'_, AppState>, name: String, mc_version: String, loader: Option<String>) -> Res<profiles::Profile> {
     let loader = loader.unwrap_or_else(|| "vanilla".into());
-    let loader_version = match loader.as_str() {
-        "vanilla" => None,
-        "fabric" => Some(fabric::latest_loader(&state.http, &mc_version).await.map_err(err)?),
-        "neoforge" => Some(crate::mc::neoforge::latest(&state.http, &mc_version).await.map_err(err)?),
-        "forge" => Some(crate::mc::forge::latest(&state.http, &mc_version).await.map_err(err)?),
-        "quilt" => Some(crate::mc::quilt::latest_loader(&state.http, &mc_version).await.map_err(err)?),
-        other => return Err(loc(format!("El cargador «{other}» todavía no está disponible"))),
-    };
+    let loader_version = crate::mc::loaders::latest(&state.http, &loader, &mc_version).await.map_err(err)?;
     profiles::create(&state.paths, &name, &mc_version, &loader, loader_version).map_err(err)
 }
 
@@ -1282,6 +1280,18 @@ pub fn open_worlds_dir(state: State<AppState>, profile_id: String) -> Res<()> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     std::process::Command::new("explorer").arg(&dir).spawn().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Cambiar la versión de Minecraft de un perfil
+// ---------------------------------------------------------------------------
+
+/// Qué pasaría al cambiar el perfil a `to_mc` (no toca nada).
+#[tauri::command]
+pub async fn version_change_plan(state: State<'_, AppState>, profile_id: String, to_mc: String) -> Res<crate::mc::vchange::VPlan> {
+    idle(&state, &profile_id)?;
+    let m = manifest(&state).await.map_err(err)?;
+    crate::mc::vchange::plan(&state.http, &state.paths, &profile_id, &to_mc, &m).await.map_err(err)
 }
 
 // ---------------------------------------------------------------------------
