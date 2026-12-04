@@ -379,7 +379,7 @@ fn item_from(m: &Value, file: &Value, kind: &str, filename: String, dependency: 
         dependency,
         author: m["authors"][0]["name"].as_str().map(String::from),
         published: file["fileDate"].as_str().map(|d| d.chars().take(10).collect()),
-        world: world.map(String::from),
+        world: world.map(String::from), off_by_version: None, updated_off: false,
     }
 }
 

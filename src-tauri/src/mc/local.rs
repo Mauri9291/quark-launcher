@@ -110,9 +110,43 @@ fn icon_url(profile: &str, rel: &str) -> String {
     format!("http://quark.localhost/localicon/{}?p={}", enc(profile), enc(rel))
 }
 
+// Marcas del cambio de versión de los sueltos (`instances/<id>/local-marks.json`): como no
+// están en el registro, se guardan aparte. Clave: id local (sin `.disabled`) + mundo.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Mark {
+    id: String,
+    #[serde(default)]
+    world: Option<String>,
+    #[serde(default)]
+    off_by_version: Option<String>,
+    #[serde(default)]
+    updated_off: bool,
+}
+
+fn marks_file(paths: &Paths, profile: &str) -> PathBuf {
+    paths.instance_dir(profile).join("local-marks.json")
+}
+
+fn marks(paths: &Paths, profile: &str) -> Vec<Mark> {
+    std::fs::read(marks_file(paths, profile)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Marcas del cambio de versión de un suelto. Sin marcas, se borra su entrada.
+pub fn set_marks(paths: &Paths, profile: &str, id: &str, world: Option<&str>, off_by_version: Option<String>, updated_off: bool) -> Result<()> {
+    let mut all = marks(paths, profile);
+    all.retain(|m| !(m.id == id && m.world.as_deref() == world));
+    if off_by_version.is_some() || updated_off {
+        all.push(Mark { id: id.into(), world: world.map(Into::into), off_by_version, updated_off });
+    }
+    std::fs::write(marks_file(paths, profile), serde_json::to_vec_pretty(&all)?)?;
+    Ok(())
+}
+
 /// Archivos que no están en el registro, como entradas de Contenido.
 pub fn scan(paths: &Paths, profile: &str, registry: &[Item]) -> Vec<Item> {
     let game = paths.game_dir(profile);
+    let marks = marks(paths, profile);
     let mut out = Vec::new();
     for (dir, kind, world) in dirs(paths, profile) {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
@@ -138,8 +172,10 @@ pub fn scan(paths: &Paths, profile: &str, registry: &[Item]) -> Vec<Item> {
             let rel = e.path().strip_prefix(&game).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
             let mut authors = i.authors.clone();
             authors.truncate(2);
+            let pid = format!("local:{kind}:{file}");
+            let mark = marks.iter().find(|m| m.id == pid && m.world == world).cloned().unwrap_or_default();
             out.push(Item {
-                project_id: format!("local:{kind}:{file}"),
+                project_id: pid,
                 version_id: String::new(),
                 title: if i.name.trim().is_empty() { stem(&file) } else { i.name.clone() },
                 version_number: i.version.clone(),
@@ -150,7 +186,7 @@ pub fn scan(paths: &Paths, profile: &str, registry: &[Item]) -> Vec<Item> {
                 dependency: false,
                 author: (!authors.is_empty()).then(|| authors.join(", ")),
                 published: None,
-                world: world.clone(),
+                world: world.clone(), off_by_version: mark.off_by_version, updated_off: mark.updated_off,
             });
         }
     }
@@ -193,7 +229,9 @@ pub fn toggle(paths: &Paths, profile: &str, id: &str, world: Option<&str>, enabl
     if !from.exists() {
         return Ok(());
     }
-    std::fs::rename(&from, &to).with_context(|| format!("No se pudo renombrar {}", from.display()))
+    std::fs::rename(&from, &to).with_context(|| format!("No se pudo renombrar {}", from.display()))?;
+    // A mano: las marcas del cambio de versión ya no valen.
+    set_marks(paths, profile, id, world, None, false)
 }
 
 /// Borra un archivo (o carpeta de pack) suelto.
@@ -213,6 +251,27 @@ pub fn remove(paths: &Paths, profile: &str, id: &str, world: Option<&str>) -> Re
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn marcas_de_sueltos() {
+        let root = std::env::temp_dir().join(format!("quark-lmarcas-{}", crate::mc::profiles::now_ms()));
+        let paths = Paths::new(root);
+        let p = crate::mc::profiles::create(&paths, "L", "1.21.1", "fabric", Some("0.16.9".into())).unwrap();
+        let mods = paths.game_dir(&p.id).join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("suelto.jar"), b"no es un zip").unwrap();
+        let id = "local:mod:suelto.jar";
+        // Apagado por un cambio de versión: la marca sigue aunque ahora sea .disabled.
+        std::fs::rename(mods.join("suelto.jar"), mods.join("suelto.jar.disabled")).unwrap();
+        set_marks(&paths, &p.id, id, None, Some("1.21.1".into()), false).unwrap();
+        let it = scan(&paths, &p.id, &[]).into_iter().find(|i| i.project_id == id).unwrap();
+        assert!(!it.enabled);
+        assert_eq!(it.off_by_version.as_deref(), Some("1.21.1"));
+        // Prenderlo a mano borra la marca.
+        toggle(&paths, &p.id, id, None, true).unwrap();
+        let it = scan(&paths, &p.id, &[]).into_iter().find(|i| i.project_id == id).unwrap();
+        assert_eq!(it.off_by_version, None);
+    }
 
     fn jar(path: &Path, files: &[(&str, &[u8])]) {
         let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
@@ -239,7 +298,7 @@ mod tests {
         std::fs::write(game.join("mods/registrado.jar"), b"x").unwrap();
         std::fs::create_dir_all(game.join("resourcepacks/Carpeta pack")).unwrap();
         jar(&game.join("saves/Mundo/datapacks/dp.zip"), &[("pack.mcmeta", b"{}")]);
-        let reg = vec![Item { project_id: "AAA".into(), version_id: "v".into(), title: "R".into(), version_number: "1".into(), kind: "mod".into(), file: "registrado.jar".into(), icon_url: None, enabled: true, dependency: false, author: None, published: None, world: None }];
+        let reg = vec![Item { project_id: "AAA".into(), version_id: "v".into(), title: "R".into(), version_number: "1".into(), kind: "mod".into(), file: "registrado.jar".into(), icon_url: None, enabled: true, dependency: false, author: None, published: None, world: None, off_by_version: None, updated_off: false }];
         let got = scan(&paths, "p", &reg);
         let ids: Vec<&str> = got.iter().map(|i| i.project_id.as_str()).collect();
         assert_eq!(ids, ["local:mod:forge.jar", "local:mod:mio.jar", "local:mod:nada.jar", "local:resourcepack:Carpeta pack", "local:datapack:dp.zip"]);

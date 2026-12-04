@@ -296,7 +296,7 @@ pub async fn install_files(client: &reqwest::Client, paths: &Paths, profile_id: 
                 dependency: false,
                 author: None,
                 published: None,
-                world: None,
+                world: None, off_by_version: None, updated_off: false,
             });
         }
     }

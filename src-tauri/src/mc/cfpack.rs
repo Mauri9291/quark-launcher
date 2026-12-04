@@ -336,7 +336,7 @@ pub async fn plan(bytes: &[u8]) -> Result<Plan> {
             dependency: false,
             author: md["authors"][0]["name"].as_str().map(String::from),
             published: f["fileDate"].as_str().map(|d| d.chars().take(10).collect()),
-            world: None,
+            world: None, off_by_version: None, updated_off: false,
         });
     }
     Ok(Plan {

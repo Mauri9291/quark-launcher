@@ -300,6 +300,13 @@ pub struct Item {
     /// Data packs: carpeta del mundo (dentro de `saves/`) donde está.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub world: Option<String>,
+    /// Lo apagó un cambio de versión (la versión de Minecraft de antes): se vuelve a prender solo
+    /// si en otro cambio de versión vuelve a ser compatible. Lo apagado a mano no lleva marca.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off_by_version: Option<String>,
+    /// Estaba apagado por el usuario y un cambio de versión lo actualizó (sigue apagado).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updated_off: bool,
 }
 
 impl Item {
@@ -373,6 +380,18 @@ pub fn toggle(paths: &Paths, profile: &str, project_id: &str, world: Option<&str
     it.enabled = enabled;
     let to = item_path(paths, profile, it).context("Tipo sin carpeta")?;
     std::fs::rename(&from, &to).with_context(|| format!("No se pudo renombrar {}", from.display()))?;
+    // A mano: las marcas del cambio de versión ya no valen.
+    it.off_by_version = None;
+    it.updated_off = false;
+    save(paths, profile, &items)
+}
+
+/// Marcas del cambio de versión en un ítem del registro (ver `Item::off_by_version`).
+pub fn set_marks(paths: &Paths, profile: &str, project_id: &str, world: Option<&str>, off_by_version: Option<String>, updated_off: bool) -> Result<()> {
+    let mut items = list(paths, profile);
+    let Some(it) = items.iter_mut().find(|i| i.is(project_id, world)) else { bail!("No está instalado") };
+    it.off_by_version = off_by_version;
+    it.updated_off = updated_off;
     save(paths, profile, &items)
 }
 
@@ -601,7 +620,7 @@ async fn install_queue(
             dependency: is_dep,
             author: author_of(client, &real_id).await,
             published: date_of(&version),
-            world: item_world.map(String::from),
+            world: item_world.map(String::from), off_by_version: None, updated_off: false,
         });
         save(paths, profile_id, &items)?;
         queue.extend(missing_deps(&version, &items).into_iter().map(|d| (d, Some(title.clone()))));
@@ -704,7 +723,7 @@ pub async fn adopt(client: &reqwest::Client, paths: &Paths, profile_id: &str) ->
             dependency: false,
             author: None,
             published: None,
-            world: world.clone(),
+            world: world.clone(), off_by_version: None, updated_off: false,
         });
     }
     if items.is_empty() {
@@ -1086,10 +1105,31 @@ pub async fn check_updates(client: &reqwest::Client, paths: &Paths, profile_id: 
 mod tests {
     use super::*;
 
+    #[test]
+    fn marcas_se_guardan_y_toggle_las_borra() {
+        let root = std::env::temp_dir().join(format!("quark-marcas-{}", crate::mc::profiles::now_ms()));
+        let paths = Paths::new(root);
+        let p = crate::mc::profiles::create(&paths, "M", "1.21.1", "fabric", Some("0.16.9".into())).unwrap();
+        let mods = paths.game_dir(&p.id).join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("a.jar.disabled"), b"x").unwrap();
+        let mut it = item("a", "v1");
+        it.enabled = false;
+        save(&paths, &p.id, &[it]).unwrap();
+        set_marks(&paths, &p.id, "a", None, Some("1.21.1".into()), true).unwrap();
+        let l = list(&paths, &p.id);
+        assert_eq!((l[0].off_by_version.as_deref(), l[0].updated_off), (Some("1.21.1"), true));
+        toggle(&paths, &p.id, "a", None, true).unwrap();
+        let l = list(&paths, &p.id);
+        assert!(l[0].enabled);
+        assert_eq!((l[0].off_by_version.as_deref(), l[0].updated_off), (None, false));
+        assert!(mods.join("a.jar").is_file());
+    }
+
     fn item(pid: &str, vid: &str) -> Item {
         Item {
             project_id: pid.into(), version_id: vid.into(), title: pid.into(), version_number: "1".into(), kind: "mod".into(),
-            file: format!("{pid}.jar"), icon_url: None, enabled: true, dependency: false, author: None, published: None, world: None,
+            file: format!("{pid}.jar"), icon_url: None, enabled: true, dependency: false, author: None, published: None, world: None, off_by_version: None, updated_off: false,
         }
     }
     fn upd(pid: &str, from: &str) -> Update {
@@ -1175,7 +1215,7 @@ mod tests {
         assert_eq!(dir_for(&paths, "p", "mod", None).unwrap(), paths.game_dir("p").join("mods"));
         let mut it = Item {
             project_id: "x".into(), version_id: "v".into(), title: "X".into(), version_number: "1".into(), kind: "datapack".into(),
-            file: "x.zip".into(), icon_url: None, enabled: false, dependency: false, author: None, published: None, world: Some("Mi mundo".into()),
+            file: "x.zip".into(), icon_url: None, enabled: false, dependency: false, author: None, published: None, world: Some("Mi mundo".into()), off_by_version: None, updated_off: false,
         };
         assert_eq!(item_path(&paths, "p", &it).unwrap(), got.join("x.zip.disabled"));
         it.world = Some("Borrado".into());
