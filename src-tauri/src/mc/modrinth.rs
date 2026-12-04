@@ -454,6 +454,18 @@ async fn fetch_cached(client: &reqwest::Client, paths: &Paths, version: &Value) 
     Ok((path, filename))
 }
 
+/// Baja (o reusa) una versión por id: (jar en caché, nombre de archivo, número de versión, fecha).
+pub(crate) async fn fetch_version(client: &reqwest::Client, paths: &Paths, version_id: &str) -> Result<(PathBuf, String, String, Option<String>)> {
+    let version = get_json(client, &format!("{API}/version/{version_id}")).await?;
+    let (path, file) = fetch_cached(client, paths, &version).await?;
+    Ok((
+        path,
+        file,
+        version["version_number"].as_str().unwrap_or_default().into(),
+        version["date_published"].as_str().map(|d| d.chars().take(10).collect()),
+    ))
+}
+
 /// Metadatos de los mods activos del perfil (también los copiados a mano), de cualquier cargador,
 /// salvo el archivo `skip` (el del mod que se está cambiando).
 /// También incluye el cargador del perfil, para revisar lo que piden los mods.

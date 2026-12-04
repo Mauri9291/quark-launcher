@@ -357,6 +357,18 @@ async fn fetch(paths: &Paths, title: &str, website: &str, file: &Value) -> Resul
     Ok((path, name))
 }
 
+/// Baja (o reusa) un archivo por id: (jar en caché, nombre, versión, fecha). `None` si el autor
+/// no deja bajarlo desde launchers.
+pub(crate) async fn fetch_file(paths: &Paths, project: &str, file_id: &str) -> Result<Option<(PathBuf, String, String, Option<String>)>> {
+    let id = mod_id(project)?;
+    let file = get(&format!("{API}/mods/{id}/files/{file_id}")).await?["data"].clone();
+    if file["downloadUrl"].as_str().is_none_or(|u| u.is_empty()) {
+        return Ok(None);
+    }
+    let (path, name) = fetch(paths, "", "", &file).await?;
+    Ok(Some((path, name, version_label(&file), file["fileDate"].as_str().map(|d| d.chars().take(10).collect()))))
+}
+
 fn website(m: &Value) -> String {
     m["links"]["websiteUrl"].as_str().unwrap_or("https://www.curseforge.com/minecraft").to_string()
 }

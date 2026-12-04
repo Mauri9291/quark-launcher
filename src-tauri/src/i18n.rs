@@ -44,6 +44,9 @@ const TABLE: &[(&str, &str)] = &[
     ("El perfil ya está en Minecraft {}", "The profile is already on Minecraft {}"),
     ("No existe la versión {}", "Version {} doesn't exist"),
     ("El perfil cambió, volvé a revisar", "The profile changed, check again"),
+    ("No se pudo mover {}", "Couldn't move {}"),
+    ("No se pudo volver atrás {}", "Couldn't undo {}"),
+    ("y no se pudo volver atrás: {}", "and it couldn't be undone: {}"),
     // Copias de mundos
     ("No existe el mundo {}", "The world {} doesn't exist"),
     ("No se pudo copiar el mundo {}", "Couldn't copy the world {}"),

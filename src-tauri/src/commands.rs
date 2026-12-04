@@ -1294,6 +1294,28 @@ pub async fn version_change_plan(state: State<'_, AppState>, profile_id: String,
     crate::mc::vchange::plan(&state.http, &state.paths, &profile_id, &to_mc, &m).await.map_err(err)
 }
 
+/// Aplica un plan de `version_change_plan`: copia los mundos, baja lo nuevo y cambia el perfil
+/// (si algo falla, el perfil queda como estaba). El progreso va por `install-progress`.
+#[tauri::command]
+pub async fn version_change_apply(app: AppHandle, state: State<'_, AppState>, plan: crate::mc::vchange::VPlan) -> Res<()> {
+    let id = plan.profile_id.clone();
+    claim(&state, &id)?;
+    emit_state(&app, GameState { id: id.clone(), state: "installing", code: None, error: None, started_ms: None });
+    let emit = install_emitter(&app);
+    let pid = id.clone();
+    let on = move |stage: &'static str, done: u64, total: u64| {
+        emit(install::InstallEvent { id: pid.clone(), stage, progress: crate::mc::download::Progress { bytes_done: 0, bytes_total: 0, files_done: done, files_total: total } });
+    };
+    let result = crate::mc::vchange::apply(&state.http, &state.paths, &plan, &on).await;
+    state.busy.lock().unwrap().remove(&id);
+    let error = result.as_ref().err().map(err_ref);
+    emit_state(&app, GameState { id: id.clone(), state: "stopped", code: None, error: error.clone(), started_ms: None });
+    match error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Copias de mundos
 // ---------------------------------------------------------------------------

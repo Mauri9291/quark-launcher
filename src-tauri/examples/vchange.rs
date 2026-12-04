@@ -27,7 +27,9 @@ async fn main() -> anyhow::Result<()> {
     show("Quedan desactivados", &plan.disable);
     println!("\nSin cambios: {}", plan.keep.len());
     if args.iter().any(|a| a == "--apply") {
-        println!("\n--apply todavía no está");
+        let t = std::time::Instant::now();
+        vchange::apply(&http, &paths, &plan, &|stage, d, total| println!("  {stage} {d}/{total}")).await?;
+        println!("Aplicado en {:.1} s", t.elapsed().as_secs_f32());
     }
     Ok(())
 }

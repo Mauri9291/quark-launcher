@@ -5,8 +5,9 @@
 //! copia los mundos, baja lo nuevo y cambia los archivos con vuelta atrás si algo falla.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -308,6 +309,307 @@ pub async fn plan(http: &reqwest::Client, paths: &Paths, profile_id: &str, to_mc
     })
 }
 
+// ---------------------------------------------------------------------------
+// Aplicar (todo o nada)
+// ---------------------------------------------------------------------------
+
+/// Un archivo nuevo ya bajado (en la caché), listo para poner en el perfil.
+#[derive(Debug, Clone)]
+pub struct StagedItem {
+    pub change: Change,
+    pub path: PathBuf,
+    pub file: String,
+    pub label: String,
+    pub published: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Staged {
+    pub items: Vec<StagedItem>,
+    /// Lo que al bajar resultó que no anda (choca con otro, o el autor no deja bajarlo).
+    pub disable: Vec<Change>,
+}
+
+/// Diario de lo hecho en disco, para deshacerlo (también si Quark se cerró a mitad).
+#[derive(Debug, Serialize, Deserialize, Default)]
+struct Journal {
+    ops: Vec<Op>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+enum Op {
+    Moved { from: PathBuf, to: PathBuf },
+    Created { path: PathBuf },
+}
+
+const SAVED: [&str; 3] = ["content.json", "local-marks.json", "quark.json"];
+
+fn work_dir(paths: &Paths, profile: &str) -> PathBuf {
+    paths.instance_dir(profile).join(".vchange")
+}
+
+fn write_journal(dir: &Path, j: &Journal) -> Result<()> {
+    std::fs::write(dir.join("journal.json"), serde_json::to_vec(j)?)?;
+    Ok(())
+}
+
+/// Deshace un cambio a medio hacer (si lo hay) y deja el perfil como estaba.
+pub fn recover(paths: &Paths, profile: &str) -> Result<()> {
+    let dir = work_dir(paths, profile);
+    let Ok(bytes) = std::fs::read(dir.join("journal.json")) else {
+        if dir.exists() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        return Ok(());
+    };
+    let j: Journal = serde_json::from_slice(&bytes).unwrap_or_default();
+    for op in j.ops.iter().rev() {
+        match op {
+            Op::Moved { from, to } => {
+                if to.exists() {
+                    if let Some(d) = from.parent() {
+                        std::fs::create_dir_all(d)?;
+                    }
+                    std::fs::rename(to, from).with_context(|| format!("No se pudo volver atrás {}", to.display()))?;
+                }
+            }
+            Op::Created { path } => {
+                if path.exists() {
+                    std::fs::remove_file(path)?;
+                }
+            }
+        }
+    }
+    let inst = paths.instance_dir(profile);
+    for name in SAVED {
+        let saved = dir.join("saved").join(name);
+        if saved.is_file() {
+            std::fs::copy(&saved, inst.join(name))?;
+        } else if dir.join("saved").join(format!("{name}.none")).exists() {
+            let _ = std::fs::remove_file(inst.join(name));
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// Dónde está hoy el archivo de un ítem (activo o `.disabled`).
+fn current_path(paths: &Paths, profile: &str, reg: &[Item], c: &Change) -> Option<PathBuf> {
+    if local::is_local(&c.id) {
+        let (kind, file) = local::parse_id(&c.id).ok()?;
+        let dir = modrinth::dir_for(paths, profile, &kind, c.world.as_deref()).ok()?;
+        let on = dir.join(&file);
+        return Some(if on.exists() { on } else { dir.join(format!("{file}.disabled")) });
+    }
+    let it = reg.iter().find(|i| i.is(&c.id, c.world.as_deref()))?;
+    modrinth::item_path(paths, profile, it)
+}
+
+fn off_path(p: &Path) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(".disabled");
+    PathBuf::from(s)
+}
+
+fn on_path(p: &Path) -> PathBuf {
+    PathBuf::from(p.to_string_lossy().strip_suffix(".disabled").unwrap_or(&p.to_string_lossy()).to_string())
+}
+
+/// Cambia los archivos y los datos del perfil. Si algo falla, deja todo como estaba.
+pub fn commit(paths: &Paths, plan: &VPlan, staged: Staged) -> Result<()> {
+    let pid = plan.profile_id.as_str();
+    recover(paths, pid)?;
+    let dir = work_dir(paths, pid);
+    std::fs::create_dir_all(dir.join("saved"))?;
+    std::fs::create_dir_all(dir.join("files"))?;
+    let inst = paths.instance_dir(pid);
+    for name in SAVED {
+        if inst.join(name).is_file() {
+            std::fs::copy(inst.join(name), dir.join("saved").join(name))?;
+        } else {
+            std::fs::write(dir.join("saved").join(format!("{name}.none")), b"")?;
+        }
+    }
+    let mut j = Journal::default();
+    write_journal(&dir, &j)?;
+    match commit_inner(paths, plan, staged, &dir, &mut j) {
+        Ok(()) => {
+            std::fs::remove_dir_all(&dir)?;
+            Ok(())
+        }
+        Err(e) => {
+            let _ = write_journal(&dir, &j);
+            if let Err(r) = recover(paths, pid) {
+                return Err(e.context(format!("y no se pudo volver atrás: {r:#}")));
+            }
+            Err(e)
+        }
+    }
+}
+
+fn commit_inner(paths: &Paths, plan: &VPlan, staged: Staged, dir: &Path, j: &mut Journal) -> Result<()> {
+    let pid = plan.profile_id.as_str();
+    let mut reg = modrinth::list(paths, pid);
+    let mv = |j: &mut Journal, from: PathBuf, to: PathBuf| -> Result<()> {
+        j.ops.push(Op::Moved { from: from.clone(), to: to.clone() });
+        write_journal(dir, j)?;
+        std::fs::rename(&from, &to).with_context(|| format!("No se pudo mover {}", from.display()))
+    };
+    let staged_ids: HashSet<(String, Option<String>)> = staged.items.iter().map(|s| (s.change.id.clone(), s.change.world.clone())).collect();
+    let failed: HashSet<(String, Option<String>)> = staged.disable.iter().map(|c| (c.id.clone(), c.world.clone())).collect();
+    let key = |c: &Change| (c.id.clone(), c.world.clone());
+
+    // 1. Archivos nuevos (actualizan, se reactivan con versión nueva, apagados con versión nueva).
+    for (n, s) in staged.items.iter().enumerate() {
+        let c = &s.change;
+        let old = current_path(paths, pid, &reg, c).filter(|p| p.exists());
+        let enable = !plan.updated_off.iter().any(|x| key(x) == key(c));
+        let ddir = modrinth::dir_for(paths, pid, &c.kind, c.world.as_deref())?;
+        std::fs::create_dir_all(&ddir)?;
+        if let Some(o) = old {
+            mv(j, o.clone(), dir.join("files").join(format!("{n}-{}", o.file_name().unwrap_or_default().to_string_lossy())))?;
+        }
+        let dest = ddir.join(if enable { s.file.clone() } else { format!("{}.disabled", s.file) });
+        j.ops.push(Op::Created { path: dest.clone() });
+        write_journal(dir, j)?;
+        std::fs::copy(&s.path, &dest).with_context(|| format!("No se pudo copiar {}", s.file))?;
+        if let Some(it) = reg.iter_mut().find(|i| i.is(&c.id, c.world.as_deref())) {
+            it.version_id = c.to_id.clone().unwrap_or_default();
+            it.version_number = s.label.clone();
+            it.file = s.file.clone();
+            it.published = s.published.clone();
+            it.enabled = enable;
+            it.off_by_version = None;
+            it.updated_off = !enable;
+        }
+    }
+
+    // 2. Se reactivan sin versión nueva (registro en la misma versión, o sueltos).
+    for c in plan.reenable.iter().filter(|c| !staged_ids.contains(&key(c)) && !failed.contains(&key(c))) {
+        let Some(p) = current_path(paths, pid, &reg, c) else { continue };
+        if p.exists() && p.to_string_lossy().ends_with(".disabled") {
+            mv(j, p.clone(), on_path(&p))?;
+        }
+        if local::is_local(&c.id) {
+            local::set_marks(paths, pid, &c.id, c.world.as_deref(), None, false)?;
+        } else if let Some(it) = reg.iter_mut().find(|i| i.is(&c.id, c.world.as_deref())) {
+            it.enabled = true;
+            it.off_by_version = None;
+        }
+    }
+
+    // 3. Se apagan (lo del plan y lo que falló al bajar si estaba activo).
+    for c in plan.disable.iter().chain(staged.disable.iter()) {
+        let Some(p) = current_path(paths, pid, &reg, c) else { continue };
+        let was_on = p.exists() && !p.to_string_lossy().ends_with(".disabled");
+        if !was_on {
+            continue;
+        }
+        if p.is_dir() {
+            continue; // los packs en carpeta no se pueden apagar con .disabled
+        }
+        mv(j, p.clone(), off_path(&p))?;
+        if local::is_local(&c.id) {
+            local::set_marks(paths, pid, &c.id, c.world.as_deref(), Some(plan.from_mc.clone()), false)?;
+        } else if let Some(it) = reg.iter_mut().find(|i| i.is(&c.id, c.world.as_deref())) {
+            it.enabled = false;
+            it.off_by_version = Some(plan.from_mc.clone());
+        }
+    }
+
+    modrinth::save(paths, pid, &reg)?;
+    let mut p = profiles::get(paths, pid)?;
+    p.mc_version = plan.to_mc.clone();
+    p.loader_version = plan.loader_to.clone();
+    p.installed = false;
+    if plan.java_reset.is_some() {
+        p.java_major = None;
+    }
+    profiles::save(paths, &p)?;
+    Ok(())
+}
+
+/// Baja lo nuevo a la caché (no toca el perfil) y revisa choques entre los mods que quedan.
+pub async fn fetch_all(http: &reqwest::Client, paths: &Paths, plan: &VPlan, on: &(dyn Fn(u64, u64) + Sync)) -> Result<Staged> {
+    let todo: Vec<Change> = plan.update.iter().chain(plan.reenable.iter()).chain(plan.updated_off.iter()).filter(|c| c.to_id.is_some() && !local::is_local(&c.id)).cloned().collect();
+    let total = todo.len() as u64;
+    let mut staged = Staged::default();
+    on(0, total);
+    for (i, c) in todo.into_iter().enumerate() {
+        let vid = c.to_id.clone().unwrap_or_default();
+        let got = if curseforge::is_cf(&c.id) {
+            curseforge::fetch_file(paths, &c.id, &vid).await.map_err(|e| anyhow::anyhow!("{}: {e:#}", c.title))?
+        } else {
+            Some(modrinth::fetch_version(http, paths, &vid).await.map_err(|e| anyhow::anyhow!("{}: {e:#}", c.title))?)
+        };
+        match got {
+            Some((path, file, label, published)) => staged.items.push(StagedItem { change: c, path, file, label, published }),
+            None => staged.disable.push(Change { reason: Some("el autor no deja bajarlo desde launchers".into()), ..c }),
+        }
+        on(i as u64 + 1, total);
+    }
+
+    // Choques: cada mod nuevo contra el resto de lo que queda activo (y el cargador nuevo).
+    let reg = modrinth::list(paths, &plan.profile_id);
+    let mut metas: Vec<(Option<(String, Option<String>)>, ModMeta)> = Vec::new();
+    if let Some(m) = plan.loader_to.as_deref().and_then(|v| fabricmeta::loader_meta_for(&plan.loader, v)) {
+        metas.push((None, m));
+    }
+    let staged_keys: HashSet<(String, Option<String>)> = staged.items.iter().map(|s| (s.change.id.clone(), s.change.world.clone())).collect();
+    for c in plan.keep.iter().chain(plan.reenable.iter()).filter(|c| c.kind == "mod" && !staged_keys.contains(&(c.id.clone(), c.world.clone()))) {
+        if let Some(m) = current_path(paths, &plan.profile_id, &reg, c).and_then(|p| fabricmeta::read_any(&p)).map(|(m, _)| m) {
+            metas.push((Some((c.id.clone(), c.world.clone())), m));
+        }
+    }
+    let enabled_staged = |s: &StagedItem| !plan.updated_off.iter().any(|x| x.id == s.change.id && x.world == s.change.world);
+    for s in staged.items.iter().filter(|s| s.change.kind == "mod" && enabled_staged(s)) {
+        if let Some((m, _)) = fabricmeta::read_any(&s.path) {
+            metas.push((Some((s.change.id.clone(), s.change.world.clone())), m));
+        }
+    }
+    let mut clash: Vec<(usize, String)> = Vec::new();
+    for (i, s) in staged.items.iter().enumerate().filter(|(_, s)| s.change.kind == "mod" && enabled_staged(s)) {
+        let me = (s.change.id.clone(), s.change.world.clone());
+        let Some((m, _)) = fabricmeta::read_any(&s.path) else { continue };
+        let others: Vec<ModMeta> = metas.iter().filter(|(k, _)| k.as_ref() != Some(&me)).map(|(_, m)| m.clone()).collect();
+        if let Some(r) = fabricmeta::conflict(&m, &others) {
+            clash.push((i, r));
+        }
+    }
+    for (i, r) in clash.into_iter().rev() {
+        let s = staged.items.remove(i);
+        staged.disable.push(Change { reason: Some(r), ..s.change });
+    }
+    Ok(staged)
+}
+
+/// Todo el cambio: revisa que el plan siga valiendo, copia los mundos, baja y cambia.
+/// `emit(etapa, hechos, total)`: "backup" · "download" · "commit".
+pub async fn apply(http: &reqwest::Client, paths: &Paths, plan: &VPlan, emit: &(dyn Fn(&'static str, u64, u64) + Sync)) -> Result<()> {
+    let pid = plan.profile_id.as_str();
+    recover(paths, pid)?;
+    let p = profiles::get(paths, pid)?;
+    if p.mc_version != plan.from_mc || content_sig(paths, pid) != plan.content_sig {
+        bail!("El perfil cambió, volvé a revisar");
+    }
+    let note = format!("antes de pasar a {}", plan.to_mc);
+    let ws = worlds::list(paths, pid).unwrap_or_default();
+    for (i, w) in ws.iter().enumerate() {
+        emit("backup", i as u64, ws.len() as u64);
+        let (paths2, pid2, folder, note2) = (paths.clone(), pid.to_string(), w.folder.clone(), note.clone());
+        tokio::task::spawn_blocking(move || super::backups::create(&paths2, &pid2, &folder, "auto", Some(&note2), &|_, _| {})).await??;
+    }
+    emit("backup", ws.len() as u64, ws.len() as u64);
+    let staged = fetch_all(http, paths, plan, &|d, t| emit("download", d, t)).await?;
+    emit("commit", 0, 1);
+    let (paths2, plan2) = (paths.clone(), plan.clone());
+    tokio::task::spawn_blocking(move || commit(&paths2, &plan2, staged)).await??;
+    let _ = std::fs::remove_file(paths.instance_dir(pid).join("updates.json"));
+    let _ = modrinth::enrich(http, paths, pid).await;
+    emit("commit", 1, 1);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,5 +663,104 @@ mod tests {
         assert!(!is_downgrade("1.20.1", "1.21", &[]));
         assert!(!is_downgrade("1.21", "1.21.1", &[]));
         assert!(is_downgrade("26.3", "1.21.10", &[]));
+    }
+
+    // --- commit -------------------------------------------------------------
+
+    fn ch(id: &str, from: &str, to: Option<&str>) -> Change {
+        Change { id: id.into(), world: None, title: id.into(), kind: "mod".into(), from: from.into(), to: to.map(Into::into), to_id: to.map(|t| format!("v-{t}")), reason: None }
+    }
+
+    /// Perfil con: a (activo, se actualiza), b (activo, se apaga), c (apagado por versión, se
+    /// reactiva con versión nueva), y un suelto que se apaga.
+    fn armar(tag: &str) -> (Paths, String, VPlan, Staged, PathBuf) {
+        let root = std::env::temp_dir().join(format!("quark-vc-{tag}-{}", profiles::now_ms()));
+        let paths = Paths::new(root.clone());
+        let p = profiles::create(&paths, "V", "1.21.1", "fabric", Some("0.16.9".into())).unwrap();
+        let mods = paths.game_dir(&p.id).join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        for (f, body) in [("a-1.jar", "A1"), ("b-1.jar", "B1"), ("c-1.jar.disabled", "C1"), ("suelto.jar", "S")] {
+            std::fs::write(mods.join(f), body).unwrap();
+        }
+        let item = |id: &str, file: &str, enabled: bool, off: Option<&str>| Item {
+            project_id: id.into(), version_id: "v-1".into(), title: id.into(), version_number: "1".into(), kind: "mod".into(), file: file.into(),
+            icon_url: None, enabled, dependency: false, author: None, published: None, world: None, off_by_version: off.map(Into::into), updated_off: false,
+        };
+        modrinth::save(&paths, &p.id, &[item("a", "a-1.jar", true, None), item("b", "b-1.jar", true, None), item("c", "c-1.jar", false, Some("1.20.1"))]).unwrap();
+        let cache = root.join("cache-test");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("a-2.jar"), "A2").unwrap();
+        std::fs::write(cache.join("c-2.jar"), "C2").unwrap();
+        let plan = VPlan {
+            profile_id: p.id.clone(), from_mc: "1.21.1".into(), to_mc: "1.21.10".into(), downgrade: false, loader: "fabric".into(),
+            loader_from: Some("0.16.9".into()), loader_to: Some("0.17.2".into()), java_reset: None, java_needed: 21,
+            update: vec![ch("a", "1", Some("2"))], reenable: vec![ch("c", "1", Some("2"))], updated_off: vec![], maybe_broken: vec![],
+            disable: vec![ch("b", "1", None), ch("local:mod:suelto.jar", "", None)], keep: vec![], worlds: 0, worlds_bytes: 0,
+            content_sig: content_sig(&paths, &p.id),
+        };
+        let st = |c: Change, f: &str| StagedItem { change: c, path: cache.join(f), file: f.into(), label: "2".into(), published: Some("2026-12-01".into()) };
+        let staged = Staged { items: vec![st(ch("a", "1", Some("2")), "a-2.jar"), st(ch("c", "1", Some("2")), "c-2.jar")], disable: vec![] };
+        (paths, p.id, plan, staged, mods)
+    }
+
+    fn foto(paths: &Paths, id: &str, mods: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut v: Vec<(String, Vec<u8>)> = std::fs::read_dir(mods).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap())).collect();
+        for n in ["content.json", "quark.json"] {
+            v.push((n.into(), std::fs::read(paths.instance_dir(id).join(n)).unwrap_or_default()));
+        }
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn commit_reemplaza_y_marca() {
+        let (paths, id, plan, staged, mods) = armar("ok");
+        commit(&paths, &plan, staged).unwrap();
+        let mut files: Vec<String> = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        files.sort();
+        assert_eq!(files, ["a-2.jar", "b-1.jar.disabled", "c-2.jar", "suelto.jar.disabled"]);
+        let reg = modrinth::list(&paths, &id);
+        let get = |id: &str| reg.iter().find(|i| i.project_id == id).unwrap().clone();
+        assert_eq!((get("a").file.as_str(), get("a").version_id.as_str(), get("a").enabled), ("a-2.jar", "v-2", true));
+        assert_eq!((get("b").enabled, get("b").off_by_version.as_deref()), (false, Some("1.21.1")));
+        assert_eq!((get("c").enabled, get("c").off_by_version.as_deref(), get("c").file.as_str()), (true, None, "c-2.jar"));
+        let s = local::scan(&paths, &id, &reg);
+        assert_eq!(s[0].off_by_version.as_deref(), Some("1.21.1"));
+        let p = profiles::get(&paths, &id).unwrap();
+        assert_eq!((p.mc_version.as_str(), p.loader_version.as_deref(), p.installed), ("1.21.10", Some("0.17.2"), false));
+        assert!(!work_dir(&paths, &id).exists());
+    }
+
+    #[test]
+    fn commit_falla_y_vuelve_atras() {
+        let (paths, id, plan, mut staged, mods) = armar("falla");
+        let antes = foto(&paths, &id, &mods);
+        // El segundo archivo nuevo no existe: falla a mitad, después de haber tocado "a".
+        staged.items[1].path = PathBuf::from("Z:/no/existe.jar");
+        assert!(commit(&paths, &plan, staged).is_err());
+        assert_eq!(foto(&paths, &id, &mods), antes);
+        assert!(!work_dir(&paths, &id).exists());
+    }
+
+    #[test]
+    fn commit_retoma_intento_cortado() {
+        let (paths, id, plan, staged, mods) = armar("cortado");
+        let antes = foto(&paths, &id, &mods);
+        // Simula Quark cerrado a mitad: "a" movido al costado y el diario escrito.
+        let dir = work_dir(&paths, &id);
+        std::fs::create_dir_all(dir.join("saved")).unwrap();
+        std::fs::create_dir_all(dir.join("files")).unwrap();
+        for n in SAVED {
+            let f = paths.instance_dir(&id).join(n);
+            if f.is_file() { std::fs::copy(&f, dir.join("saved").join(n)).unwrap(); } else { std::fs::write(dir.join("saved").join(format!("{n}.none")), b"").unwrap(); }
+        }
+        let to = dir.join("files").join("0-a-1.jar");
+        std::fs::rename(mods.join("a-1.jar"), &to).unwrap();
+        write_journal(&dir, &Journal { ops: vec![Op::Moved { from: mods.join("a-1.jar"), to }] }).unwrap();
+        recover(&paths, &id).unwrap();
+        assert_eq!(foto(&paths, &id, &mods), antes);
+        // Y después el cambio anda normal.
+        commit(&paths, &plan, staged).unwrap();
+        assert_eq!(profiles::get(&paths, &id).unwrap().mc_version, "1.21.10");
     }
 }
