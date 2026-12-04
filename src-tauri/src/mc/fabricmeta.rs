@@ -351,6 +351,12 @@ pub fn matches_any(version: &str, preds: &[String]) -> bool {
     preds.iter().any(|p| matches_pred(version, p))
 }
 
+/// Si el jar declara que anda con esa versión de Minecraft. `None`: no declara nada.
+pub fn mc_compat(meta: &ModMeta, mc: &str) -> Option<bool> {
+    let preds = meta.depends.get("minecraft").filter(|p| !p.is_empty())?;
+    Some(matches_any(mc, preds))
+}
+
 /// Ids que no son mods del perfil. Fabric Loader sí se revisa si viene en la lista de instalados
 /// (`loader_meta`): un mod puede pedir un loader más nuevo que el del perfil.
 fn is_platform(id: &str) -> bool {
@@ -417,6 +423,19 @@ pub fn conflict(cand: &ModMeta, installed: &[ModMeta]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mc_compat_rangos() {
+        let m = |preds: &[&str]| ModMeta { depends: [("minecraft".to_string(), preds.iter().map(|s| s.to_string()).collect())].into(), ..Default::default() };
+        assert_eq!(super::mc_compat(&m(&[">=1.21 <1.21.5"]), "1.21.4"), Some(true));
+        assert_eq!(super::mc_compat(&m(&[">=1.21 <1.21.5"]), "1.21.10"), Some(false));
+        let maven = super::maven_to_preds("[1.20.1,1.21)");
+        let mm = ModMeta { depends: [("minecraft".to_string(), maven)].into(), ..Default::default() };
+        assert_eq!(super::mc_compat(&mm, "1.20.6"), Some(true));
+        assert_eq!(super::mc_compat(&mm, "1.21"), Some(false));
+        assert_eq!(super::mc_compat(&ModMeta::default(), "1.21"), None);
+        assert_eq!(super::mc_compat(&m(&[]), "1.21"), None);
+    }
+
     use super::*;
 
     fn m(id: &str, ver: &str, breaks: &[(&str, &str)], depends: &[(&str, &str)]) -> ModMeta {
