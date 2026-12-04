@@ -85,6 +85,8 @@ class Store {
     api.curseforgeAvailable().then((v) => (this.curseforge = v), () => {});
     this.info = await api.appInfo();
     await this.refresh();
+    // Perfiles de modpack de antes: completar el número de versión del pack (para su etiqueta).
+    api.packsBackfill().then((n) => { if (n) this.refresh(); }, () => {});
     this.accounts = await api.accountsGet();
     this.settings = await api.settingsGet();
     i18n.lang = this.settings.language ?? "es";

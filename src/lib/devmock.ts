@@ -22,7 +22,7 @@ const extra = (name: string, hue: number, mc: string, loader: string, h: number)
 let profiles: Profile[] = [
   { id: "survival", name: "Survival", mcVersion: "1.21.10", loader: "fabric", loaderVersion: "0.17.3", hue: 142, icon: "mc:diamond_sword", ramMb: 4096, memGlobal: true, javaGlobal: true, createdAt: Date.now() - 9e8, lastPlayed: Date.now() - 7.2e6, playedSecs: 38 * 3600, installed: true },
   { id: "creativo", name: "Creativo", mcVersion: "1.20.1", loader: "vanilla", loaderVersion: null, hue: 205, icon: null, ramMb: 4096, createdAt: Date.now() - 5e8, lastPlayed: null, playedSecs: 0, installed: false },
-  extra("Skyblock", 48, "1.21.10", "fabric", 3),
+  { ...extra("Skyblock", 48, "1.21.10", "fabric", 3), pack: { source: "modrinth", projectId: "skyblock-pack", versionId: "x", versionNumber: "3.4.1" } },
   extra("Server de los pibes", 275, "1.21.10", "fabric", 4),
   extra("Hardcore", 0, "26.3", "vanilla", 5),
   extra("Shaders", 190, "26.3", "fabric", 6),
@@ -447,6 +447,8 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return undefined as T;
     case "content_list":
       return (content.get(String(args.profileId)) ?? []) as T;
+    case "packs_backfill":
+      return 0 as T;
     case "version_change_plan": {
       await wait(900);
       const p = profiles.find((x) => x.id === args.profileId)!;

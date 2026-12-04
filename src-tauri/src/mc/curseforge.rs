@@ -369,6 +369,12 @@ pub(crate) async fn fetch_file(paths: &Paths, project: &str, file_id: &str) -> R
     Ok(Some((path, name, version_label(&file), file["fileDate"].as_str().map(|d| d.chars().take(10).collect()))))
 }
 
+/// Versión de un archivo como la muestra el autor.
+pub(crate) async fn file_label(project: &str, file_id: &str) -> Result<String> {
+    let id = mod_id(project)?;
+    Ok(version_label(&get(&format!("{API}/mods/{id}/files/{file_id}")).await?["data"]))
+}
+
 fn website(m: &Value) -> String {
     m["links"]["websiteUrl"].as_str().unwrap_or("https://www.curseforge.com/minecraft").to_string()
 }

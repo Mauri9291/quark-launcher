@@ -82,7 +82,7 @@
     title={p.name}
     aria-label={p.name}
     onclick={() => store.open(p.id)}
-    oncontextmenu={(e) => openMenu(e, p)}><ProfileIcon {p} size={38} radius={11} />{#if p.pinned}<span class="pinmark"><Icon name="pin" size={9} /></span>{/if}</button>
+    oncontextmenu={(e) => openMenu(e, p)}><ProfileIcon {p} size={38} radius={11} />{#if p.pinned}<span class="pinmark"><Icon name="pin" size={9} /></span>{/if}{#if p.pack && store.task(p.id).state !== "running"}<span class="packmark" title={t("Modpack", "Modpack")} aria-hidden="true"><svg viewBox="0 0 10 10"><rect x="0" y="0" width="4" height="4" rx=".8"/><rect x="6" y="0" width="4" height="4" rx=".8"/><rect x="0" y="6" width="4" height="4" rx=".8"/><rect x="6" y="6" width="4" height="4" rx=".8"/></svg></span>{/if}</button>
 {/snippet}
 
 <nav class="rail">
@@ -162,6 +162,12 @@
   .ctx .del :global(svg) { color: var(--signal-danger-text); }
   .rail-inst.menued { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px rgba(255,255,255,.35); }
   .pinsep { margin: 2px 0; }
+  /* Sello de modpack: abajo a la derecha (el LED de "en curso" lo reemplaza mientras juega). */
+  .packmark {
+    position: absolute; right: -3px; bottom: -3px; width: 15px; height: 15px; border-radius: 5px;
+    display: grid; place-items: center; background: var(--bg); box-shadow: 0 0 0 1px rgba(var(--accent-rgb), .35);
+  }
+  .packmark svg { width: 9px; height: 9px; fill: var(--accent-text); }
   .pinmark {
     position: absolute; left: -3px; top: -3px; width: 15px; height: 15px; border-radius: 50%;
     display: grid; place-items: center; background: var(--bg); color: var(--accent-text);

@@ -243,6 +243,10 @@ pub fn create_profile(paths: &Paths, index: &PackIndex, title: Option<String>, p
     // lo que no define (Java) usa lo general.
     p.mem_global = false;
     p.java_global = true;
+    let mut pack = pack;
+    if pack.version_number.is_none() && !index.version_id.trim().is_empty() {
+        pack.version_number = Some(index.version_id.clone());
+    }
     p.pack = Some(pack);
     p.pack_pending = true;
     profiles::save(paths, &p)?;
@@ -478,10 +482,12 @@ mod install_tests {
     #[test]
     fn perfil_nuevo_queda_pendiente_y_no_se_puede_jugar() {
         let paths = tmp_paths("pend");
-        let pack = PackRef { source: "file".into(), project_id: None, version_id: None };
+        let pack = PackRef { source: "file".into(), project_id: None, version_id: None, version_number: None };
         let p = create_profile(&paths, &idx("fabric"), None, pack).unwrap();
         let saved = profiles::get(&paths, &p.id).unwrap();
         assert!(saved.pack_pending);
+        // El número visible del pack sale del índice.
+        assert_eq!(saved.pack.as_ref().and_then(|r| r.version_number.as_deref()), Some("1"));
         assert!(!saved.installed);
         assert!(profiles::ensure_ready(&saved).is_err());
         // Modpack nuevo: memoria propia (la del pack), Java general.
@@ -492,7 +498,7 @@ mod install_tests {
     #[test]
     fn cargador_desconocido_no_crea_perfil() {
         let paths = tmp_paths("raro");
-        let pack = PackRef { source: "file".into(), project_id: None, version_id: None };
+        let pack = PackRef { source: "file".into(), project_id: None, version_id: None, version_number: None };
         let e = create_profile(&paths, &idx("liteloader"), None, pack).unwrap_err().to_string();
         assert!(e.contains("liteloader"), "{e}");
         assert!(profiles::list(&paths).is_empty());

@@ -81,6 +81,12 @@ async fn manifest(state: &AppState) -> anyhow::Result<version::Manifest> {
     Ok(m)
 }
 
+/// Completa el número de versión de los perfiles de modpack viejos. Devuelve cuántos.
+#[tauri::command]
+pub async fn packs_backfill(state: State<'_, AppState>) -> Res<usize> {
+    Ok(profiles::backfill_pack_numbers(&state.modrinth, &state.paths).await)
+}
+
 #[tauri::command]
 pub fn list_profiles(state: State<AppState>) -> Vec<profiles::Profile> {
     profiles::list(&state.paths)
@@ -1505,13 +1511,13 @@ pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source:
         PackSource::Modrinth { project_id, version_id } if curseforge::is_cf(&project_id) => {
             let d = cfpack::detail(&state.modrinth_cache, &project_id).await.map_err(err)?;
             let bytes = cfpack::zip_bytes(&state.paths, &project_id, &version_id).await.map_err(err)?;
-            let pack = profiles::PackRef { source: "curseforge".into(), project_id: Some(project_id), version_id: Some(version_id) };
+            let pack = profiles::PackRef { source: "curseforge".into(), project_id: Some(project_id), version_id: Some(version_id), version_number: None };
             (Arc::new(bytes), Some(d.title), d.icon_url, pack)
         }
         PackSource::Modrinth { project_id, version_id } => {
             let d = modpacks::detail(&state.modrinth, &state.modrinth_cache, &project_id).await.map_err(err)?;
             let bytes = modpacks::mrpack_bytes(&state.modrinth, &state.paths, Some(&d.project_id), &version_id).await.map_err(err)?;
-            let pack = profiles::PackRef { source: "modrinth".into(), project_id: Some(d.project_id.clone()), version_id: Some(version_id) };
+            let pack = profiles::PackRef { source: "modrinth".into(), project_id: Some(d.project_id.clone()), version_id: Some(version_id), version_number: None };
             (Arc::new(bytes), Some(d.title), d.icon_url, pack)
         }
         PackSource::File { token } => {
@@ -1519,7 +1525,7 @@ pub async fn modpack_install(app: AppHandle, state: State<'_, AppState>, source:
                 Some((t, b)) if *t == token => b.clone(),
                 _ => return Err(loc("Volvé a elegir el archivo del modpack".into())),
             };
-            (bytes, None, None, profiles::PackRef { source: "file".into(), project_id: None, version_id: None })
+            (bytes, None, None, profiles::PackRef { source: "file".into(), project_id: None, version_id: None, version_number: None })
         }
     };
     // CurseForge: el plan (archivos resueltos contra la API) se arma antes de crear el perfil.

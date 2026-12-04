@@ -569,6 +569,7 @@ export const api = {
     (await b).invoke<ServerListingPage>("servers_search", { query, offset, filters }),
   worldsList: async (profileId: string) => (await b).invoke<WorldsView>("worlds_list", { profileId }),
   openWorldsDir: async (profileId: string) => (await b).invoke<void>("open_worlds_dir", { profileId }),
+  packsBackfill: async () => (await b).invoke<number>("packs_backfill"),
   versionChangePlan: async (profileId: string, toMc: string) => (await b).invoke<VPlan>("version_change_plan", { profileId, toMc }),
   versionChangeApply: async (plan: VPlan) => (await b).invoke<void>("version_change_apply", { plan }),
   backupsList: async (profileId: string) => (await b).invoke<Backup[]>("backups_list", { profileId }),

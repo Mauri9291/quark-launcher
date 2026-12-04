@@ -156,6 +156,7 @@
           <div class="chips">
             <span class="src">{hero.mcVersion}</span>
             <span class="src">{loaderLabel(hero)}</span>
+            {#if hero.pack}<span class="packchip">{t("Modpack", "Modpack")}{hero.pack.versionNumber ? ` · v${hero.pack.versionNumber.replace(/^v/i, "")}` : ""}</span>{/if}
           </div>
           <Readout p={hero} />
         </div>
@@ -197,8 +198,9 @@
               <div>
                 <div class="inst-name">{p.name}</div>
                 <div class="chips" style="margin-top:5px">
+                  {#if p.pack}<span class="packchip">{t("Modpack", "Modpack")}</span>{#if p.pack.versionNumber}<span class="src pv">v{p.pack.versionNumber.replace(/^v/i, "")}</span>{/if}{:else}
                   <span class="src">{p.mcVersion}</span>
-                  <span class="src">{loaderLabel(p)}</span>
+                  <span class="src">{loaderLabel(p)}</span>{/if}
                 </div>
               </div>
             </div>
@@ -327,4 +329,6 @@
   .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; min-height: 100%; padding-bottom: 40px; }
   .empty .sub { max-width: 380px; line-height: 1.5; }
   .empty .h-primary { margin-top: 8px; }
+  .packchip { font-family: var(--font-hud); font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; padding: 2px 8px; border-radius: var(--r-pill); color: var(--accent-text); background: rgba(var(--accent-rgb), .13); align-self: center; white-space: nowrap; }
+  .pv { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

@@ -289,6 +289,7 @@
       <div class="chips">
         <span class="src">{p.mcVersion}</span>
         <span class="src">{loaderLabel(p)}</span>
+        {#if p.pack}<span class="packchip">{t("Modpack", "Modpack")}{p.pack.versionNumber ? ` · v${p.pack.versionNumber.replace(/^v/i, "")}` : ""}</span>{/if}
         <span class="sub">{ago(p.lastPlayed)}</span>
       </div>
       <div class="title">

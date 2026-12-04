@@ -454,6 +454,11 @@ async fn fetch_cached(client: &reqwest::Client, paths: &Paths, version: &Value) 
     Ok((path, filename))
 }
 
+/// Número de una versión (como lo muestra el autor).
+pub(crate) async fn version_number_of(client: &reqwest::Client, version_id: &str) -> Result<String> {
+    Ok(get_json(client, &format!("{API}/version/{version_id}")).await?["version_number"].as_str().unwrap_or_default().to_string())
+}
+
 /// Baja (o reusa) una versión por id: (jar en caché, nombre de archivo, número de versión, fecha).
 pub(crate) async fn fetch_version(client: &reqwest::Client, paths: &Paths, version_id: &str) -> Result<(PathBuf, String, String, Option<String>)> {
     let version = get_json(client, &format!("{API}/version/{version_id}")).await?;

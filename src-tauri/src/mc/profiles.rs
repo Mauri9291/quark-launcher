@@ -65,10 +65,13 @@ pub struct Profile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PackRef {
-    /// modrinth · file
+    /// modrinth · curseforge · file
     pub source: String,
     pub project_id: Option<String>,
     pub version_id: Option<String>,
+    /// Versión del pack como la muestra su autor (p. ej. "7.2.0").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_number: Option<String>,
 }
 
 fn default_preset() -> String {
@@ -235,8 +238,41 @@ pub fn delete(paths: &Paths, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Completa el número de versión de los perfiles de modpack de antes (que no lo guardaban).
+/// Sin red o si falla, queda para la próxima. Devuelve cuántos completó.
+pub async fn backfill_pack_numbers(http: &reqwest::Client, paths: &Paths) -> usize {
+    let mut done = 0;
+    for mut p in list(paths) {
+        let Some(pack) = p.pack.as_ref().filter(|r| r.version_number.is_none()) else { continue };
+        let (Some(project), Some(version)) = (pack.project_id.clone(), pack.version_id.clone()) else { continue };
+        let got = match pack.source.as_str() {
+            "modrinth" => super::modrinth::version_number_of(http, &version).await,
+            "curseforge" => super::curseforge::file_label(&project, &version).await,
+            _ => continue,
+        };
+        if let (Ok(n), Some(r)) = (got, p.pack.as_mut()) {
+            if !n.is_empty() {
+                r.version_number = Some(n);
+                if save(paths, &p).is_ok() {
+                    done += 1;
+                }
+            }
+        }
+    }
+    done
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn packref_viejo_sin_numero() {
+        let r: super::PackRef = serde_json::from_str(r#"{"source":"modrinth","projectId":"p","versionId":"v"}"#).unwrap();
+        assert_eq!(r.version_number, None);
+        let r2 = super::PackRef { version_number: Some("7.2.0".into()), ..r };
+        let back: super::PackRef = serde_json::from_str(&serde_json::to_string(&r2).unwrap()).unwrap();
+        assert_eq!(back.version_number.as_deref(), Some("7.2.0"));
+    }
+
     use super::*;
 
     #[test]
