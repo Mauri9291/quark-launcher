@@ -61,9 +61,21 @@
     usageError = null;
     api.storageUsage().then((u) => (usage = u)).catch((e) => (usageError = String(e)));
   }
-  const total = $derived(usage ? usage.instances + usage.libraries + usage.assets + usage.runtimes + usage.caches : 0);
+  const total = $derived(usage ? usage.instances + usage.libraries + usage.assets + usage.runtimes + usage.backups + usage.caches : 0);
   const dec = (s: string) => (i18n.lang === "en" ? s : s.replace(".", ","));
   const size = (b: number) => (b >= 1073741824 ? `${dec((b / 1073741824).toFixed(1))} GB` : `${dec(mb(b))} MB`);
+  let clearingOrphans = $state(false);
+  async function clearOrphans() {
+    clearingOrphans = true;
+    try {
+      await api.backupsClearOrphans();
+      loadUsage();
+    } catch (e) {
+      usageError = String(e);
+    } finally {
+      clearingOrphans = false;
+    }
+  }
   async function clearCache() {
     clearing = true;
     try {
@@ -216,7 +228,7 @@
           {:else}
             <div class="use">
               <div class="bar">
-                {#each [["instances", usage.instances], ["libraries", usage.libraries], ["assets", usage.assets], ["runtimes", usage.runtimes], ["caches", usage.caches]] as [k, v] (k)}
+                {#each [["instances", usage.instances], ["libraries", usage.libraries], ["assets", usage.assets], ["runtimes", usage.runtimes], ["backups", usage.backups], ["caches", usage.caches]] as [k, v] (k)}
                   <span class="seg {k}" style="flex:{Math.max(Number(v), 1)}"></span>
                 {/each}
               </div>
@@ -225,9 +237,16 @@
                 <span><i class="libraries"></i>{t("Versiones y librerías", "Versions and libraries")}<b>{size(usage.libraries)}</b></span>
                 <span><i class="assets"></i>{t("Assets del juego", "Game assets")}<b>{size(usage.assets)}</b></span>
                 <span><i class="runtimes"></i>Java<b>{size(usage.runtimes)}</b></span>
+                <span><i class="backups"></i>{t("Copias de mundos", "World backups")}<b>{size(usage.backups)}</b></span>
                 <span><i class="caches"></i>{t("Cachés", "Caches")}<b>{size(usage.caches)}</b></span>
                 <span class="tot">Total<b>{size(total)}</b></span>
               </div>
+            </div>
+          {/if}
+          {#if usage && usage.backupsOrphaned > 0}
+            <div class="h-settings-row">
+              <div><div class="rt">{t("Copias de perfiles borrados", "Backups of deleted profiles")}</div><div class="sub">{t(`Copias de mundos de perfiles que ya no existen: ${size(usage.backupsOrphaned)}.`, `World backups of profiles that no longer exist: ${size(usage.backupsOrphaned)}.`)}</div></div>
+              <button class="btn-txt" disabled={clearingOrphans} onclick={clearOrphans}><Icon name="trash" size={13} />{t("Borrarlas", "Delete them")}</button>
             </div>
           {/if}
           <div class="h-settings-row">
@@ -373,6 +392,7 @@
   .assets { background: rgba(var(--accent-rgb), .38); }
   .runtimes { background: rgba(255,255,255,.35); }
   .caches { background: rgba(255,255,255,.16); }
+  .backups { background: rgba(var(--accent-rgb), .45); }
 
   .h-swatches { display: grid; grid-template-columns: repeat(12, 22px); gap: 8px 8px; }
   .h-swatch { width: 22px; height: 22px; }

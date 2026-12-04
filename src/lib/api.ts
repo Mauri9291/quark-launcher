@@ -82,6 +82,9 @@ export interface StorageUsage {
   assets: number;
   runtimes: number;
   caches: number;
+  /** Copias de mundos (todas) y, de eso, las de perfiles borrados. */
+  backups: number;
+  backupsOrphaned: number;
 }
 export type JavaSource = "mojang" | "temurin" | "zulu" | "graalvm" | "path";
 
@@ -385,6 +388,21 @@ export interface World {
   pinned: boolean;
 }
 
+/** Copia de un mundo (`backups/<perfil>/<mundo>/<id>/`). */
+export interface Backup {
+  id: string;
+  /** Carpeta del mundo en saves/. */
+  world: string;
+  worldName: string;
+  createdMs: number;
+  reason: "manual" | "auto";
+  note: string | null;
+  mcVersion: string;
+  size: number;
+}
+/** Desde cuántas copias de un mismo mundo se avisa. */
+export const BACKUP_WARN_AT = 5;
+
 /** Servidor de la lista del juego (`servers.dat`). */
 export interface SavedServer {
   name: string;
@@ -501,7 +519,7 @@ export const api = {
   listMcIcons: async () => (await b).invoke<string[]>("list_mc_icons"),
   setProfileIcon: async (id: string, icon: string | null) => (await b).invoke<Profile>("set_profile_icon", { id, icon }),
   uploadProfileIcon: async (id: string, data: string) => (await b).invoke<Profile>("upload_profile_icon", { id, data }),
-  deleteProfile: async (id: string) => (await b).invoke<void>("delete_profile", { id }),
+  deleteProfile: async (id: string, withBackups = false) => (await b).invoke<void>("delete_profile", { id, withBackups }),
   installProfile: async (id: string) => (await b).invoke<void>("install_profile", { id }),
   /** `world`: carpeta de saves/; `server`: dirección (entra directo). */
   launchProfile: async (id: string, world?: string, server?: string) => (await b).invoke<void>("launch_profile", { id, world: world ?? null, server: server ?? null }),
@@ -515,6 +533,13 @@ export const api = {
     (await b).invoke<ServerListingPage>("servers_search", { query, offset, filters }),
   worldsList: async (profileId: string) => (await b).invoke<WorldsView>("worlds_list", { profileId }),
   openWorldsDir: async (profileId: string) => (await b).invoke<void>("open_worlds_dir", { profileId }),
+  backupsList: async (profileId: string) => (await b).invoke<Backup[]>("backups_list", { profileId }),
+  backupCreate: async (profileId: string, world: string) => (await b).invoke<Backup>("backup_create", { profileId, world }),
+  backupRestore: async (profileId: string, world: string, id: string, toProfile?: string) =>
+    (await b).invoke<string>("backup_restore", { profileId, world, id, toProfile: toProfile ?? null }),
+  backupDelete: async (profileId: string, world: string, id: string) => (await b).invoke<void>("backup_delete", { profileId, world, id }),
+  openBackupDir: async (profileId: string, world: string, id: string) => (await b).invoke<void>("open_backup_dir", { profileId, world, id }),
+  backupsClearOrphans: async () => (await b).invoke<number>("backups_clear_orphans"),
   stopProfile: async (id: string) => (await b).invoke<void>("stop_profile", { id }),
   getLogs: async (id: string) => (await b).invoke<string[]>("get_logs", { id }),
   runningProfiles: async () => (await b).invoke<GameState[]>("running_profiles"),
@@ -570,7 +595,7 @@ export const api = {
   openUrl: async (url: string) => (await b).invoke<void>("open_url", { url }),
   listScreenshots: async (profileId: string) => (await b).invoke<Shot[]>("list_screenshots", { profileId }),
   openScreenshotsDir: async (profileId: string) => (await b).invoke<void>("open_screenshots_dir", { profileId }),
-  on: async <T>(name: "install-progress" | "game-state" | "game-log" | "auth-step" | "open-log" | "accounts-changed", cb: (p: T) => void) =>
+  on: async <T>(name: "install-progress" | "backup-progress" | "game-state" | "game-log" | "auth-step" | "open-log" | "accounts-changed", cb: (p: T) => void) =>
     (await b).listen<T>(name, cb),
 };
 

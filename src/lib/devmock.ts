@@ -1,7 +1,7 @@
 // Backend simulado SOLO para `npm run dev` en un navegador común (sin Tauri).
 // Sirve para ver y probar la interfaz; no entra en el build de la app.
 
-import type { Account, ContentItem, ContentUpdate, GameState, Hit, InstallEvent, Manifest, Profile, Settings, Aspect, Cape } from "./api";
+import type { Account, ContentItem, ContentUpdate, GameState, Hit, InstallEvent, Manifest, Profile, Settings, Aspect, Cape, Backup } from "./api";
 import { skinMock } from "./api";
 
 const listeners = new Map<string, Set<(p: unknown) => void>>();
@@ -160,6 +160,24 @@ async function fakeInstall(id: string) {
 
 let mockPicked = false;
 const worldPins = new Map<string, Set<string>>();
+
+// Copias de mundos: "Base en la montaña" con 3, "Creativo plano" con 5 (aviso) y una de un mundo borrado.
+const backupMap = new Map<string, Backup[]>();
+function backupsFor(pid: string): Backup[] {
+  if (!backupMap.has(pid)) {
+    const day = 86400000, now = Date.now();
+    const mk = (world: string, worldName: string, ago: number, reason: "manual" | "auto", note: string | null, size: number): Backup =>
+      ({ id: `${world}-${ago}`, world, worldName, createdMs: now - ago * day, reason, note, mcVersion: "1.21.1", size });
+    backupMap.set(pid, [
+      mk("New World", "Base en la montaña", 0.2, "auto", "antes de pasar a 1.21.10", 4.12e8),
+      mk("New World", "Base en la montaña", 5, "manual", null, 3.98e8),
+      mk("New World", "Base en la montaña", 12, "manual", null, 3.5e8),
+      ...[1, 3, 6, 9, 14].map((d) => mk("Creativo plano", "Creativo plano", d, d === 1 ? "auto" : "manual", d === 1 ? "antes de pasar a 1.21.10" : null, 9e7)),
+      mk("Viejo survival", "Viejo survival", 30, "manual", null, 6.4e8),
+    ]);
+  }
+  return backupMap.get(pid)!;
+}
 const serverLists = new Map<string, { name: string; address: string; icon: string | null }[]>();
 /** Servidores de ejemplo: Survival tiene tres (uno lejos y uno apagado). */
 function p0servers(pid: string) {
@@ -235,7 +253,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return structuredClone(settings) as T;
     case "storage_usage":
       await wait(300);
-      return { instances: 7.3e9, libraries: 1.2e9, assets: 9.6e8, runtimes: 6.1e8, caches: 1.4e8 } as T;
+      return { instances: 7.3e9, libraries: 1.2e9, assets: 9.6e8, runtimes: 6.1e8, caches: 1.4e8, backups: 3.4e9, backupsOrphaned: 4.2e8 } as T;
     case "storage_clear_cache":
       await wait(500);
       return 2.1e8 as T;
@@ -543,6 +561,27 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       ]).map((w) => ({ ...w, pinned: pins.has(w.folder) }));
       return { worlds, quickPlay: p ? !p.mcVersion.startsWith("1.19") : null } as T;
     }
+    case "backups_list":
+      return structuredClone(backupsFor(String(args.profileId))) as T;
+    case "backup_create": {
+      await wait(700);
+      const pid = String(args.profileId);
+      const b = { id: `${Date.now()}`, world: String(args.world), worldName: String(args.world), createdMs: Date.now(), reason: "manual", note: null, mcVersion: profiles.find((x) => x.id === pid)?.mcVersion ?? "1.21.1", size: 3.1e8 };
+      backupsFor(pid).push(b as never);
+      return b as T;
+    }
+    case "backup_restore":
+      await wait(500);
+      return `${args.world} (copia 01-12)` as T;
+    case "backup_delete": {
+      const list = backupsFor(String(args.profileId));
+      list.splice(list.findIndex((x) => x.id === args.id && x.world === args.world), 1);
+      return undefined as T;
+    }
+    case "open_backup_dir":
+      return undefined as T;
+    case "backups_clear_orphans":
+      return 4.2e8 as T;
     case "worlds_pin": {
       const pid = String(args.profileId);
       const pins = worldPins.get(pid) ?? new Set<string>();

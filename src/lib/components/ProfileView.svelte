@@ -185,7 +185,7 @@
 
   async function doDelete() {
     try {
-      await api.deleteProfile(p.id);
+      await api.deleteProfile(p.id, withBackups);
       confirmDelete = false;
       store.view = { name: "library" };
       await store.refresh();
@@ -196,6 +196,18 @@
     }
   }
 
+
+  // Copias de los mundos del perfil a borrar: la casilla sale solo si hay (destildada).
+  let withBackups = $state(false);
+  let delBackups = $state(0);
+  $effect(() => {
+    if (!confirmDelete) return;
+    const id = p.id;
+    withBackups = false;
+    delBackups = 0;
+    if (id) api.backupsList(id).then((l) => (delBackups = l.reduce((a, b) => a + b.size, 0))).catch(() => {});
+  });
+  const gbmb = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1048576))} MB`);
 </script>
 
 <svelte:window onclick={onWindowClick} onkeydown={(e) => e.key === "Escape" && (srcMenu = false)} />
@@ -425,6 +437,9 @@
       <span class="h-tag">{t("CONFIRMAR", "CONFIRM")}</span>
       <h2 id="cdel">{t(`¿Borrar «${p.name}»?`, `Delete “${p.name}”?`)}</h2>
       <p class="sub">{t("Se borra la carpeta del perfil con todos sus mundos. No se puede deshacer.", "The profile folder is deleted with all its worlds. This can't be undone.")}</p>
+      {#if delBackups > 0}
+        <div class="bk-opt"><button class="h-toggle" role="switch" aria-checked={withBackups} aria-labelledby="bkopt" onclick={() => (withBackups = !withBackups)}></button><span id="bkopt">{t(`Borrar también las copias de sus mundos (${gbmb(delBackups)})`, `Also delete its world backups (${gbmb(delBackups)})`)}</span></div>
+      {/if}
       <div class="m-actions">
         <!-- svelte-ignore a11y_autofocus -->
         <button class="btn-txt" autofocus onclick={() => (confirmDelete = false)}>{t("Cancelar", "Cancel")}</button>
@@ -502,4 +517,5 @@
   .inherited { opacity: .55; }
   .link { font-size: inherit; color: var(--accent-text); padding: 0; }
   .link:hover { text-decoration: underline; }
+  .bk-opt { display: flex; align-items: center; gap: 10px; font-size: 12.5px; margin: 4px 0 2px; }
 </style>
