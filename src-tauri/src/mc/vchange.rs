@@ -186,6 +186,36 @@ fn jar_meta(paths: &Paths, profile: &str, it: &Item) -> Option<ModMeta> {
     fabricmeta::read_any(&path).map(|(m, _)| m)
 }
 
+/// En qué lista va un ítem del registro, según cómo está y qué versiones hay.
+/// `has_current`: su versión instalada sirve para la nueva. `has_best`: hay alguna que sirva.
+fn bucket_for(enabled: bool, off_marked: bool, has_current: bool, has_best: bool, kind: &str) -> Bucket {
+    match (has_current, has_best) {
+        (true, _) if enabled => Bucket::Keep,
+        (true, _) if off_marked => Bucket::Reenable,
+        // Apagado a mano y su versión sirve: no se toca ni cuenta como activo.
+        (true, _) => Bucket::Skip,
+        (false, true) if enabled => Bucket::Update,
+        (false, true) if off_marked => Bucket::Reenable,
+        (false, true) => Bucket::UpdatedOff,
+        (false, false) if !enabled => Bucket::Skip,
+        (false, false) if kind == "resourcepack" => Bucket::MaybeBroken,
+        (false, false) => Bucket::Disable,
+    }
+}
+
+/// El proyecto ya no existe en Modrinth o CurseForge (no es un corte de red).
+fn project_gone(e: &anyhow::Error) -> bool {
+    format!("{e:#}").contains("no encontró ese proyecto")
+}
+
+/// Ítems del registro que se revisan: sin shaders y sin data packs de mundos que ya no están.
+fn live_items<'a>(paths: &Paths, profile: &str, reg: &'a [Item]) -> Vec<&'a Item> {
+    reg.iter()
+        .filter(|i| i.kind != "shader")
+        .filter(|i| i.world.as_deref().is_none_or(|w| worlds::exists(paths, profile, w)))
+        .collect()
+}
+
 pub async fn plan(http: &reqwest::Client, paths: &Paths, profile_id: &str, to_mc: &str, manifest: &super::version::Manifest) -> Result<VPlan> {
     let p = profiles::get(paths, profile_id)?;
     if p.pack.is_some() || p.pack_pending {
@@ -211,7 +241,7 @@ pub async fn plan(http: &reqwest::Client, paths: &Paths, profile_id: &str, to_mc
 
     // Registro: candidatos en paralelo (8 a la vez).
     let registry = modrinth::list(paths, profile_id);
-    let todo: Vec<&Item> = registry.iter().filter(|i| i.kind != "shader").collect();
+    let todo: Vec<&Item> = live_items(paths, profile_id, &registry);
     // Todo con dueño adentro de cada futuro, y armados antes (si no, el comando no es `Send`).
     let owned: Vec<Item> = todo.iter().map(|it| Item::clone(it)).collect();
     let mut futs = Vec::new();
@@ -225,33 +255,29 @@ pub async fn plan(http: &reqwest::Client, paths: &Paths, profile_id: &str, to_mc
     .await;
     let mut cands: HashMap<usize, Vec<Cand>> = HashMap::new();
     for (i, r) in found {
-        cands.insert(i, r.map_err(|e| anyhow::anyhow!("{}: {e:#}", todo[i].title))?);
+        let list = match r {
+            Ok(l) => l,
+            Err(e) if project_gone(&e) => Vec::new(),
+            Err(e) => return Err(anyhow::anyhow!("{}: {e:#}", todo[i].title)),
+        };
+        cands.insert(i, list);
     }
 
     let mut entries: Vec<Entry> = Vec::new();
     for (i, it) in todo.iter().enumerate() {
         let list = &cands[&i];
         let mut c = change(it);
-        let bucket = match list.first() {
-            Some(_) if list.iter().any(|x| x.id == it.version_id) => {
-                if it.enabled || it.off_by_version.is_none() { Bucket::Keep } else { Bucket::Reenable }
-            }
-            Some(best) => {
+        let has_current = list.iter().any(|x| x.id == it.version_id);
+        let bucket = bucket_for(it.enabled, it.off_by_version.is_some(), has_current, !list.is_empty(), &it.kind);
+        if !has_current {
+            if let Some(best) = list.first() {
                 c.to = Some(best.label.clone());
                 c.to_id = Some(best.id.clone());
-                match (it.enabled, it.off_by_version.is_some()) {
-                    (true, _) => Bucket::Update,
-                    (false, true) => Bucket::Reenable,
-                    (false, false) => Bucket::UpdatedOff,
-                }
             }
-            None if !it.enabled => Bucket::Skip,
-            None if it.kind == "resourcepack" => Bucket::MaybeBroken,
-            None => {
-                c.reason = Some(format!("sin versión para {to_mc}"));
-                Bucket::Disable
-            }
-        };
+        }
+        if bucket == Bucket::Disable {
+            c.reason = Some(format!("sin versión para {to_mc}"));
+        }
         entries.push(Entry { change: c, bucket, meta: jar_meta(paths, profile_id, it) });
     }
 
@@ -434,10 +460,18 @@ pub fn commit(paths: &Paths, plan: &VPlan, staged: Staged) -> Result<()> {
     let mut j = Journal::default();
     write_journal(&dir, &j)?;
     match commit_inner(paths, plan, staged, &dir, &mut j) {
-        Ok(()) => {
-            std::fs::remove_dir_all(&dir)?;
-            Ok(())
-        }
+        // Borrar el diario es el punto en que el cambio queda hecho: sin diario, `recover` no
+        // deshace nada. El resto de la carpeta se borra si se puede.
+        Ok(()) => match std::fs::remove_file(dir.join("journal.json")) {
+            Ok(()) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                Ok(())
+            }
+            Err(e) => {
+                let _ = recover(paths, pid);
+                Err(anyhow::anyhow!("No se pudo terminar el cambio: {e}"))
+            }
+        },
         Err(e) => {
             let _ = write_journal(&dir, &j);
             if let Err(r) = recover(paths, pid) {
@@ -471,6 +505,10 @@ fn commit_inner(paths: &Paths, plan: &VPlan, staged: Staged, dir: &Path, j: &mut
             mv(j, o.clone(), dir.join("files").join(format!("{n}-{}", o.file_name().unwrap_or_default().to_string_lossy())))?;
         }
         let dest = ddir.join(if enable { s.file.clone() } else { format!("{}.disabled", s.file) });
+        // Ya hay un archivo con ese nombre (un suelto del usuario): se guarda al costado antes.
+        if dest.exists() {
+            mv(j, dest.clone(), dir.join("files").join(format!("{n}-dup-{}", dest.file_name().unwrap_or_default().to_string_lossy())))?;
+        }
         j.ops.push(Op::Created { path: dest.clone() });
         write_journal(dir, j)?;
         std::fs::copy(&s.path, &dest).with_context(|| format!("No se pudo copiar {}", s.file))?;
@@ -593,15 +631,16 @@ pub async fn apply(http: &reqwest::Client, paths: &Paths, plan: &VPlan, emit: &(
     if p.mc_version != plan.from_mc || content_sig(paths, pid) != plan.content_sig {
         bail!("El perfil cambió, volvé a revisar");
     }
+    // Primero se baja todo (no toca el perfil): si falla la red, no quedan copias de mundos de más.
+    let staged = fetch_all(http, paths, plan, &|d, t| emit("download", d, t)).await?;
     let note = format!("antes de pasar a {}", plan.to_mc);
-    let ws = worlds::list(paths, pid).unwrap_or_default();
+    let ws = worlds::list(paths, pid)?;
     for (i, w) in ws.iter().enumerate() {
         emit("backup", i as u64, ws.len() as u64);
         let (paths2, pid2, folder, note2) = (paths.clone(), pid.to_string(), w.folder.clone(), note.clone());
         tokio::task::spawn_blocking(move || super::backups::create(&paths2, &pid2, &folder, "auto", Some(&note2), &|_, _| {})).await??;
     }
     emit("backup", ws.len() as u64, ws.len() as u64);
-    let staged = fetch_all(http, paths, plan, &|d, t| emit("download", d, t)).await?;
     emit("commit", 0, 1);
     let (paths2, plan2) = (paths.clone(), plan.clone());
     tokio::task::spawn_blocking(move || commit(&paths2, &plan2, staged)).await??;
@@ -763,5 +802,64 @@ mod tests {
         // Y después el cambio anda normal.
         commit(&paths, &plan, staged).unwrap();
         assert_eq!(profiles::get(&paths, &id).unwrap().mc_version, "1.21.10");
+    }
+
+    // --- arreglos de la revisión ---------------------------------------------
+
+    #[test]
+    fn bucket_apagado_a_mano_compatible_no_cuenta_como_activo() {
+        // Apagado por el usuario (sin marca), su versión actual sirve: no se lista y no es activo.
+        assert_eq!(bucket_for(false, false, true, true, "mod"), Bucket::Skip);
+        assert_eq!(bucket_for(false, true, true, true, "mod"), Bucket::Reenable);
+        assert_eq!(bucket_for(true, false, true, true, "mod"), Bucket::Keep);
+        assert_eq!(bucket_for(true, false, false, true, "mod"), Bucket::Update);
+        assert_eq!(bucket_for(false, false, false, true, "mod"), Bucket::UpdatedOff);
+        assert_eq!(bucket_for(true, false, false, false, "resourcepack"), Bucket::MaybeBroken);
+        assert_eq!(bucket_for(true, false, false, false, "mod"), Bucket::Disable);
+        assert_eq!(bucket_for(false, false, false, false, "mod"), Bucket::Skip);
+    }
+
+    #[test]
+    fn proyecto_borrado_no_corta_el_plan() {
+        assert!(project_gone(&anyhow::anyhow!("Modrinth no encontró ese proyecto")));
+        assert!(project_gone(&anyhow::anyhow!("CurseForge no encontró ese proyecto")));
+        assert!(!project_gone(&anyhow::anyhow!("No hay conexión con Modrinth")));
+    }
+
+    #[test]
+    fn data_pack_de_mundo_borrado_no_entra() {
+        let (paths, id, _, _, _) = armar("dpborrado");
+        let saves = paths.game_dir(&id).join("saves");
+        std::fs::create_dir_all(saves.join("Vive").join("datapacks")).unwrap();
+        std::fs::write(saves.join("Vive").join("level.dat"), b"x").unwrap();
+        let mk = |pid: &str, w: Option<&str>| Item { world: w.map(Into::into), kind: "datapack".into(), project_id: pid.into(), ..modrinth::list(&paths, &id)[0].clone() };
+        let reg = vec![mk("dp1", Some("Vive")), mk("dp2", Some("Borrado")), mk("m", None)];
+        let live: Vec<&str> = live_items(&paths, &id, &reg).iter().map(|i| i.project_id.as_str()).collect();
+        assert_eq!(live, ["dp1", "m"]);
+    }
+
+    #[test]
+    fn commit_no_pisa_un_suelto_con_el_mismo_nombre() {
+        let (paths, id, plan, mut staged, mods) = armar("mismonombre");
+        // El usuario ya tiene un jar suelto con el nombre del archivo nuevo de "a".
+        std::fs::write(mods.join("a-2.jar"), "DEL USUARIO").unwrap();
+        let antes = foto(&paths, &id, &mods);
+        staged.items[1].path = PathBuf::from("Z:/no/existe.jar"); // falla después de tocar "a"
+        assert!(commit(&paths, &plan, staged).is_err());
+        assert_eq!(foto(&paths, &id, &mods), antes, "el suelto vuelve a estar");
+    }
+
+    #[test]
+    fn recover_sin_diario_no_deshace() {
+        // Un cambio terminado deja .vchange sin diario (si no se pudo borrar): no se deshace nada.
+        let (paths, id, plan, staged, mods) = armar("sindiario");
+        commit(&paths, &plan, staged).unwrap();
+        let despues = foto(&paths, &id, &mods);
+        let dir = work_dir(&paths, &id);
+        std::fs::create_dir_all(dir.join("saved")).unwrap();
+        std::fs::write(dir.join("saved").join("quark.json"), b"{}").unwrap();
+        recover(&paths, &id).unwrap();
+        assert_eq!(foto(&paths, &id, &mods), despues);
+        assert!(!dir.exists());
     }
 }

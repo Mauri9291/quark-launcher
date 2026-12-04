@@ -1297,7 +1297,12 @@ pub fn open_worlds_dir(state: State<AppState>, profile_id: String) -> Res<()> {
 pub async fn version_change_plan(state: State<'_, AppState>, profile_id: String, to_mc: String) -> Res<crate::mc::vchange::VPlan> {
     idle(&state, &profile_id)?;
     let m = manifest(&state).await.map_err(err)?;
-    crate::mc::vchange::plan(&state.http, &state.paths, &profile_id, &to_mc, &m).await.map_err(err)
+    let mut plan = crate::mc::vchange::plan(&state.modrinth, &state.paths, &profile_id, &to_mc, &m).await.map_err(err)?;
+    // Los motivos se muestran tal cual: van traducidos.
+    for c in plan.disable.iter_mut().chain(plan.update.iter_mut()).chain(plan.reenable.iter_mut()).chain(plan.updated_off.iter_mut()).chain(plan.maybe_broken.iter_mut()) {
+        c.reason = c.reason.as_deref().map(crate::i18n::localize);
+    }
+    Ok(plan)
 }
 
 /// Aplica un plan de `version_change_plan`: copia los mundos, baja lo nuevo y cambia el perfil
@@ -1318,7 +1323,7 @@ pub async fn version_change_apply(app: AppHandle, state: State<'_, AppState>, pl
         };
         emit(install::InstallEvent { id: pid.clone(), stage, progress: crate::mc::download::Progress { bytes_done: 0, bytes_total: 0, files_done: done, files_total: total } });
     };
-    let result = crate::mc::vchange::apply(&state.http, &state.paths, &plan, &on).await;
+    let result = crate::mc::vchange::apply(&state.modrinth, &state.paths, &plan, &on).await;
     state.busy.lock().unwrap().remove(&id);
     let error = result.as_ref().err().map(err_ref);
     emit_state(&app, GameState { id: id.clone(), state: "stopped", code: None, error: error.clone(), started_ms: None });
@@ -1343,15 +1348,21 @@ struct BackupProgress {
 
 #[tauri::command]
 pub fn backups_list(state: State<AppState>, profile_id: String) -> Vec<crate::mc::backups::Backup> {
-    crate::mc::backups::list(&state.paths, &profile_id)
+    let mut l = crate::mc::backups::list(&state.paths, &profile_id);
+    for b in &mut l {
+        b.note = b.note.as_deref().map(crate::i18n::localize);
+    }
+    l
 }
 
 /// Copia un mundo ahora (con el juego cerrado: si no, el mundo puede estar a medio guardar).
 #[tauri::command]
 pub async fn backup_create(app: AppHandle, state: State<'_, AppState>, profile_id: String, world: String) -> Res<crate::mc::backups::Backup> {
-    idle(&state, &profile_id)?;
+    // Reservado mientras copia: que no se pueda abrir el juego con el mundo a medio copiar.
+    claim(&state, &profile_id)?;
     let paths = state.paths.clone();
-    tokio::task::spawn_blocking(move || {
+    let id = profile_id.clone();
+    let r = tokio::task::spawn_blocking(move || {
         let (pid, w) = (profile_id.clone(), world.clone());
         crate::mc::backups::create(&paths, &profile_id, &world, "manual", None, &|done, total| {
             let _ = app.emit("backup-progress", BackupProgress { profile_id: pid.clone(), world: w.clone(), done, total });
@@ -1359,18 +1370,22 @@ pub async fn backup_create(app: AppHandle, state: State<'_, AppState>, profile_i
         .map_err(err)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string());
+    state.busy.lock().unwrap().remove(&id);
+    r?
 }
 
 /// Restaura una copia como mundo nuevo, en el mismo perfil o en otro. Devuelve la carpeta nueva.
 #[tauri::command]
 pub async fn backup_restore(state: State<'_, AppState>, profile_id: String, world: String, id: String, to_profile: Option<String>) -> Res<String> {
     let to = to_profile.unwrap_or_else(|| profile_id.clone());
-    idle(&state, &to)?;
-    let paths = state.paths.clone();
-    tokio::task::spawn_blocking(move || crate::mc::backups::restore(&paths, &profile_id, &world, &id, &to).map_err(err))
+    claim(&state, &to)?;
+    let (paths, to2) = (state.paths.clone(), to.clone());
+    let r = tokio::task::spawn_blocking(move || crate::mc::backups::restore(&paths, &profile_id, &world, &id, &to2).map_err(err))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string());
+    state.busy.lock().unwrap().remove(&to);
+    r?
 }
 
 #[tauri::command]

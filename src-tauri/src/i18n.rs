@@ -47,6 +47,12 @@ const TABLE: &[(&str, &str)] = &[
     ("No se pudo mover {}", "Couldn't move {}"),
     ("No se pudo volver atrás {}", "Couldn't undo {}"),
     ("y no se pudo volver atrás: {}", "and it couldn't be undone: {}"),
+    ("sin versión para {}", "no version for {}"),
+    ("no declara versión", "doesn't declare a version"),
+    ("necesita {}", "needs {}"),
+    ("el autor no deja bajarlo desde launchers", "the author doesn't allow launcher downloads"),
+    ("antes de pasar a {}", "before moving to {}"),
+    ("No se pudo terminar el cambio: {}", "Couldn't finish the change: {}"),
     // Copias de mundos
     ("No existe el mundo {}", "The world {} doesn't exist"),
     ("No se pudo copiar el mundo {}", "Couldn't copy the world {}"),
@@ -354,6 +360,14 @@ mod tests {
         assert_eq!(from_locale("en-US"), "en");
         assert_eq!(from_locale("pt-BR"), "en");
         assert_eq!(from_locale(""), "en");
+    }
+
+    #[test]
+    fn motivos_del_cambio_de_version() {
+        assert_eq!(translate("sin versión para 1.21.10", 0), "no version for 1.21.10");
+        assert_eq!(translate("necesita Iris Extension", 0), "needs Iris Extension");
+        assert_eq!(translate("no declara versión", 0), "doesn't declare a version");
+        assert_eq!(translate("antes de pasar a 1.21.10", 0), "before moving to 1.21.10");
     }
 
     #[test]

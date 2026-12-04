@@ -166,6 +166,10 @@ pub fn run() {
                 let _ = settings::save(&paths.root, &settings);
             }
             i18n::set(settings.language.as_deref().unwrap_or("es"));
+            // Un cambio de versión que quedó a medias (Quark se cerró en el medio): se deshace.
+            for p in mc::profiles::list(&paths) {
+                let _ = mc::vchange::recover(&paths, &p.id);
+            }
             app.manage(AppState {
                 http: mc::download::client(),
                 paths,
