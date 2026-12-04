@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from "$lib/i18n.svelte";
   import Icon from "./Icon.svelte";
+  import VersionPicker from "./VersionPicker.svelte";
   import { api } from "$lib/api";
   import { LOADER_NAMES, store } from "$lib/store.svelte";
 
@@ -10,7 +11,6 @@
   let name = $state("");
   let nameTouched = $state(false);
   let version = $state("");
-  let kind = $state<"release" | "snapshot" | "old">("release");
   let loader = $state<"vanilla" | "fabric" | "quilt" | "forge" | "neoforge">("vanilla");
   // Versiones de Minecraft que tiene el cargador elegido (null = todas).
   let supported = $state<Set<string> | null>(null);
@@ -26,7 +26,6 @@
     { id: "forge", sub: () => t("El clásico, desde 1.7.10", "The classic, 1.7.10 and up") },
     { id: "neoforge", sub: () => t("Sucesor de Forge, desde 1.20.2", "Forge’s successor, 1.20.2 and up") },
   ];
-  let filter = $state("");
   let saving = $state(false);
   let error = $state<string | null>(null);
 
@@ -65,12 +64,10 @@
   const loadingSupported = $derived(supportedFor !== loader && !supportedError);
   const versionOk = $derived(!supported || supported.has(version));
 
-  const versions = $derived(
-    (store.manifest?.versions ?? []).filter((v) => {
-      const k = v.kind === "release" ? "release" : v.kind === "snapshot" ? "snapshot" : "old";
-      return k === kind && (!supported || supported.has(v.id)) && (!filter.trim() || v.id.includes(filter.trim()));
-    }),
-  );
+  // Abrir un desplegable cierra el otro.
+  $effect(() => {
+    if (menuOpen) loaderOpen = false;
+  });
 
   const close = () => onclose();
 
@@ -117,43 +114,7 @@
 <div class="pair">
 <div class="field">
   <span class="lbl">{t("Versión", "Version")}</span>
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="h-select" class:open={menuOpen} onclick={(e) => e.stopPropagation()}>
-    <button class="h-select-btn" class:open={menuOpen} onclick={() => { menuOpen = !menuOpen; loaderOpen = false; }} aria-haspopup="listbox" aria-expanded={menuOpen}>
-      {#if store.manifestError}
-        <span class="err">{t("No se pudo leer la lista de Mojang", "Couldn’t read Mojang’s list")}</span>
-      {:else if !store.manifest}
-        <span class="muted">{t("Cargando versiones…", "Loading versions…")}</span>
-      {:else}
-        <span>{version}{#if version === store.manifest.latest_release}<span class="muted small"> · {t("última", "latest")}</span>{/if}</span>
-      {/if}
-      <span class="h-select-chev"><Icon name="chev" size={14} /></span>
-    </button>
-    {#if menuOpen && store.manifest}
-      <div class="h-select-menu vmenu" role="listbox">
-        <div class="vtop">
-          <div class="h-segment">
-            <button class="h-segment-btn" class:active={kind === "release"} onclick={() => (kind = "release")}>{t("Versiones", "Releases")}</button>
-            <button class="h-segment-btn" class:active={kind === "snapshot"} onclick={() => (kind = "snapshot")}>Snapshots</button>
-            <button class="h-segment-btn" class:active={kind === "old"} onclick={() => (kind = "old")}>{t("Beta y alfa", "Beta and alpha")}</button>
-          </div>
-          <label class="h-search"><Icon name="search" size={13} /><input placeholder={t("Buscar versión", "Search version")} bind:value={filter} /></label>
-        </div>
-        <div class="vlist">
-          {#each versions as v (v.id)}
-            <button class="h-select-opt" class:active={v.id === version} role="option" aria-selected={v.id === version}
-              onclick={() => { version = v.id; menuOpen = false; }}>
-              <span>{v.id}</span>
-              <span class="vdate">{v.release_time.slice(0, 10)}</span>
-              {#if v.id === version}<Icon name="check" size={14} />{/if}
-            </button>
-          {:else}
-            <p class="sub pad">{supported ? t(`${LOADER_NAMES[loader]} no tiene versiones que coincidan.`, `${LOADER_NAMES[loader]} has no matching versions.`) : t("Sin versiones que coincidan.", "No matching versions.")}</p>
-          {/each}
-        </div>
-      </div>
-    {/if}
-  </div>
+  <VersionPicker bind:value={version} bind:open={menuOpen} {supported} loaderName={LOADER_NAMES[loader]} />
 </div>
 
 <div class="field">
@@ -213,17 +174,7 @@
   .lmenu .h-select-opt { width: 100%; display: grid; grid-template-columns: 1fr 16px; gap: 8px; align-items: center; }
   .lname { display: flex; flex-direction: column; gap: 1px; }
   .lsub { font-size: 11px; color: var(--muted); }
-  .small { font-size: 11px; }
   .err { color: var(--signal-danger-text); font-size: 12px; }
-  .vmenu { left: 0; right: 0; top: calc(100% + 6px); display: flex; flex-direction: column; max-height: 330px; padding: 8px; overflow: hidden; }
-  .vtop { display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line-soft); }
-  .vtop .h-search { padding: 5px 11px; }
-  .vtop .h-search input { font-size: 12px; }
-  .vlist { overflow-y: auto; min-height: 0; flex: 1; padding-top: 6px; }
-  .vlist .h-select-opt { width: 100%; display: grid; grid-template-columns: 1fr auto 16px; gap: 10px; align-items: center; }
-  .vdate { font-family: var(--font-hud); font-size: 10px; color: var(--muted); }
-  .h-segment-btn:disabled { opacity: .4; cursor: default; }
-  .pad { padding: 10px; }
   .hint { margin-top: -6px; }
   .h-primary:disabled { opacity: .5; cursor: default; }
 </style>
