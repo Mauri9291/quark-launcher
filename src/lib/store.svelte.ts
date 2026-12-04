@@ -120,7 +120,7 @@ class Store {
           sample = [now, bytes];
         } else if (!sample) sample = [now, bytes];
       }
-      this.tasks[e.id] = { ...t, stage: e.stage, speed, sample, progress: bytesStage || e.stage === "loader" ? e.progress : t.progress };
+      this.tasks[e.id] = { ...t, stage: e.stage, speed, sample, progress: bytesStage || e.stage === "loader" || e.stage.startsWith("v") ? e.progress : t.progress };
       if (e.stage === "done") this.iconEpoch++;
     });
     // El juego se cerró con error y el ajuste lo pide: abrir su registro.

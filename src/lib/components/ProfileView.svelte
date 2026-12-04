@@ -7,7 +7,8 @@
   import Readout from "./Readout.svelte";
   import Tesseract from "./Tesseract.svelte";
   import WorldsList from "./WorldsList.svelte";
-  import { api, type ContentKind, type JavaOptions, type JavaPreset, type JavaSource, type Profile } from "$lib/api";
+  import VersionPicker from "./VersionPicker.svelte";
+  import { api, type VChange, type VPlan, type ContentKind, type JavaOptions, type JavaPreset, type JavaSource, type Profile } from "$lib/api";
   import { ago, loaderLabel, store } from "$lib/store.svelte";
   import { tick, untrack } from "svelte";
   import { presets, PRESET_DESC, RAM_MAX, RAM_MIN, SOURCE_INFO, SOURCE_ORDER, gb } from "$lib/java";
@@ -23,6 +24,72 @@
     });
   });
   let confirmDelete = $state(false);
+
+  // --- Cambiar la versión de Minecraft ------------------------------------
+  let pickOpen = $state(false);
+  let pickVersion = $state("");
+  let supported = $state<Set<string> | null>(null);
+  let planning = $state<string | null>(null);
+  let planError = $state<string | null>(null);
+  let plan = $state<VPlan | null>(null);
+  let showUpdates = $state(false);
+  let applying = $state(false);
+  /** Aviso después de cambiar (se va al cambiar de perfil). */
+  let changed = $state<{ to: string; off: number } | null>(null);
+
+  async function openPicker() {
+    pickVersion = "";
+    planError = null;
+    store.loadManifest();
+    supported = null;
+    pickOpen = true;
+    try {
+      const list = await api.loaderMcVersions(p.loader);
+      supported = list ? new Set(list) : null;
+    } catch {
+      supported = null;
+    }
+  }
+  async function requestPlan(v: string) {
+    planning = v;
+    planError = null;
+    try {
+      plan = await api.versionChangePlan(p.id, v);
+      showUpdates = false;
+    } catch (e) {
+      planError = String(e);
+    } finally {
+      planning = null;
+    }
+  }
+  /** "Activar" un apagado con versión nueva: pasa a los que se actualizan (y quedan prendidos). */
+  function activate(c: VChange) {
+    if (!plan) return;
+    plan.updatedOff = plan.updatedOff.filter((x) => !(x.id === c.id && x.world === c.world));
+    plan.update = [...plan.update, c];
+  }
+  async function applyPlan() {
+    if (!plan || applying) return;
+    const pl = $state.snapshot(plan);
+    applying = true;
+    // Se cierra el resumen: el avance se ve en la lectura del perfil (copiar, bajar, cambiar).
+    plan = null;
+    try {
+      await api.versionChangeApply(pl);
+      changed = { to: pl.toMc, off: pl.disable.length };
+    } catch (e) {
+      const msg = String(e);
+      // El perfil cambió entre revisar y aplicar: se revisa de nuevo.
+      if (msg.includes("volvé a revisar") || msg.includes("check again")) {
+        store.banner = null;
+        await requestPlan(pl.toMc);
+      }
+    } finally {
+      applying = false;
+    }
+  }
+  const dec1 = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1048576))} MB`);
+
   let editIcon = $state(false);
   let ram = $state(4096);
   let args = $state("");
@@ -45,6 +112,9 @@
     // Solo al cambiar de perfil: un refresh (cambiar el arranque, cerrar el juego) no tiene
     // que pisar lo que se está escribiendo ni borrar el error.
     untrack(() => {
+      changed = null;
+      plan = null;
+      pickOpen = false;
       ram = p.ramMb;
       args = p.javaArgs ?? "";
       argsError = null;
@@ -271,10 +341,28 @@
       <div class="settings">
         <div class="h-settings-section">
           <h3>{t("Juego", "Game")}</h3>
-          <div class="h-settings-row">
-            <div><div class="rt">{t("Versión", "Version")}</div><div class="sub">{t("La de Minecraft y la del cargador quedan fijas al crear el perfil.", "Minecraft’s and the loader’s are set when the profile is created.")}</div></div>
-            <span class="src">{p.mcVersion} · {loaderLabel(p)}{p.loaderVersion ? ` ${p.loaderVersion}` : ""}</span>
-          </div>
+          {#if p.pack}
+            <div class="h-settings-row">
+              <div><div class="rt">{t("Versión de Minecraft", "Minecraft version")} <span class="packchip">{t("Modpack", "Modpack")}{p.pack.versionNumber ? ` · ${p.pack.versionNumber}` : ""}</span></div><div class="sub">{t("La versión la define el pack. Actualizarlo va a estar acá.", "The pack decides the version. Updating it will be here.")}</div></div>
+              <span class="src">{p.mcVersion} · {loaderLabel(p)}{p.loaderVersion ? ` ${p.loaderVersion}` : ""}</span>
+            </div>
+          {:else}
+            <div class="h-settings-row">
+              <div class="grow"><div class="rt">{t("Versión de Minecraft", "Minecraft version")}</div><div class="sub">{t("Subila o bajala: antes se revisa qué mods tienen versión y se copian los mundos.", "Move it up or down: Quark first checks which mods have a version and backs up the worlds.")}</div></div>
+              <span class="src">{p.mcVersion} · {loaderLabel(p)}{p.loaderVersion ? ` ${p.loaderVersion}` : ""}</span>
+              <button class="btn-txt" disabled={busy || !!planning} title={busy ? t("Cerrá el juego o esperá que termine", "Close the game or wait for it to finish") : ""} onclick={openPicker}>{planning ? t("Revisando…", "Checking…") : t("Cambiar", "Change")}</button>
+            </div>
+            {#if pickOpen}
+              <div class="vpick">
+                <VersionPicker bind:value={pickVersion} bind:open={pickOpen} {supported} loaderName={loaderLabel(p)} current={p.mcVersion} onpick={requestPlan} />
+              </div>
+            {/if}
+            {#if planError}<p class="sub perr">{planError}</p>{/if}
+            {#if changed}
+              <p class="vdone"><Icon name="check" size={13} />{changed.off ? t(`Ahora en ${changed.to}. ${changed.off} ${changed.off === 1 ? "quedó desactivado" : "quedaron desactivados"}.`, `Now on ${changed.to}. ${changed.off} turned off.`) : t(`Ahora en ${changed.to}.`, `Now on ${changed.to}.`)}
+                <button class="link" onclick={() => (tab = "content")}>{t("Ver en Contenido", "See in Content")}</button></p>
+            {/if}
+          {/if}
           <div class="h-settings-row">
             <div><div class="rt">{t("Usar la memoria general", "Use the general memory")}</div><div class="sub">{t("La de Ajustes → Java y memoria", "The one in Settings → Java and memory")}{gs ? ` (${gb(gs.ramMb)})` : ""}. <button class="link" onclick={openGeneral}>{t("Cambiarla", "Change it")}</button></div></div>
             <button class="h-toggle" role="switch" aria-checked={!!p.memGlobal} aria-label={t("Usar la memoria general", "Use the general memory")} disabled={busy} onclick={() => setMemGlobal(!p.memGlobal)}></button>
@@ -431,6 +519,54 @@
   <IconEditor {p} onclose={() => (editIcon = false)} />
 {/if}
 
+{#if plan}
+  {@const pl = plan}
+  <div class="h-modal-back" role="presentation" onclick={(e) => e.target === e.currentTarget && !applying && (plan = null)}>
+    <div class="h-modal vplan" role="dialog" aria-modal="true" aria-labelledby="vptitle">
+      <span class="h-tag">{t("CAMBIAR VERSIÓN", "CHANGE VERSION")}</span>
+      <h2 id="vptitle">{t(`Pasar a Minecraft ${pl.toMc}`, `Move to Minecraft ${pl.toMc}`)}</h2>
+      {#if pl.downgrade}
+        <p class="vwarn"><Icon name="warn" size={14} />{t("Bajar de versión puede romper los mundos. Se copian antes de cambiar.", "Going down a version can break worlds. They’re backed up before the change.")}</p>
+      {/if}
+      <div class="vlines">
+        {#if pl.loaderTo}<div><span class="k">{loaderLabel(p)}</span><span>{pl.loaderFrom ?? "-"} → {pl.loaderTo}</span></div>{/if}
+        {#if pl.javaReset}<div><span class="k">Java</span><span>{t(`${pl.javaReset} → el que pide Minecraft (${pl.javaNeeded})`, `${pl.javaReset} → the one Minecraft asks for (${pl.javaNeeded})`)}</span></div>{/if}
+        <div><span class="k">{t("Mundos", "Worlds")}</span><span>{pl.worlds ? t(`Se copian ${pl.worlds} (${dec1(pl.worldsBytes)})`, `${pl.worlds} backed up (${dec1(pl.worldsBytes)})`) : t("No hay mundos", "No worlds")}</span></div>
+      </div>
+      <div class="vsecs">
+        {#if pl.update.length}
+          <button class="vsec-h" class:open={showUpdates} onclick={() => (showUpdates = !showUpdates)}><Icon name="chev" size={12} />{t(`Se actualizan (${pl.update.length})`, `Updated (${pl.update.length})`)}</button>
+          {#if showUpdates}{#each pl.update as c (c.id + (c.world ?? ""))}<div class="vrow"><span class="vt">{c.title}</span><span class="vv">{c.from} → {c.to}</span></div>{/each}{/if}
+        {/if}
+        {#if pl.reenable.length}
+          <div class="vsec-h static">{t(`Se reactivan (${pl.reenable.length})`, `Turned back on (${pl.reenable.length})`)}</div>
+          {#each pl.reenable as c (c.id + (c.world ?? ""))}<div class="vrow"><span class="vt">{c.title}</span><span class="vv">{c.to ? `${c.from} → ${c.to}` : c.from}</span></div>{/each}
+        {/if}
+        {#if pl.updatedOff.length}
+          <div class="vsec-h static">{t(`Apagados con versión nueva (${pl.updatedOff.length})`, `Off, with a new version (${pl.updatedOff.length})`)}</div>
+          {#each pl.updatedOff as c (c.id + (c.world ?? ""))}<div class="vrow"><span class="vt">{c.title}</span><span class="vv">{c.from} → {c.to}</span><button class="btn-txt mini" onclick={() => activate(c)}>{t("Activar", "Turn on")}</button></div>{/each}
+        {/if}
+        {#if pl.maybeBroken.length}
+          <div class="vsec-h static">{t(`Puede que no anden (${pl.maybeBroken.length})`, `Might not work (${pl.maybeBroken.length})`)}</div>
+          {#each pl.maybeBroken as c (c.id + (c.world ?? ""))}<div class="vrow"><span class="vt">{c.title}</span><span class="vv dim">{t("sin versión declarada, queda activo", "no declared version, stays on")}</span></div>{/each}
+        {/if}
+        {#if pl.disable.length}
+          <div class="vsec-h static off">{t(`Quedan desactivados (${pl.disable.length})`, `Turned off (${pl.disable.length})`)}</div>
+          {#each pl.disable as c (c.id + (c.world ?? ""))}<div class="vrow"><span class="vt">{c.title}</span><span class="vv off">{c.reason}</span></div>{/each}
+        {/if}
+        {#if !pl.update.length && !pl.reenable.length && !pl.updatedOff.length && !pl.maybeBroken.length && !pl.disable.length}
+          <p class="sub">{pl.keep.length ? t("Todo el contenido ya anda con esa versión.", "All content already works with that version.") : t("El perfil no tiene contenido para revisar.", "The profile has no content to check.")}</p>
+        {/if}
+      </div>
+      <div class="m-actions">
+        <!-- svelte-ignore a11y_autofocus -->
+        <button class="btn-txt" autofocus disabled={applying} onclick={() => (plan = null)}>{t("Cancelar", "Cancel")}</button>
+        <button class="h-primary wide" disabled={applying} onclick={applyPlan}>{applying ? t("Cambiando…", "Changing…") : t("Continuar", "Continue")}</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 {#if confirmDelete}
   <div class="h-modal-back" role="presentation" onclick={(e) => e.target === e.currentTarget && (confirmDelete = false)}>
     <div class="h-modal confirm" role="dialog" aria-modal="true" aria-labelledby="cdel">
@@ -478,6 +614,27 @@
   .logs .k { color: var(--accent-text); }
 
   .settings { max-width: 720px; }
+  .grow { flex: 1; }
+  .vpick { max-width: 320px; margin: -4px 0 12px; }
+  .perr { color: var(--signal-danger-text); margin: -4px 0 10px; }
+  .vdone { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--accent-text); margin: -2px 0 12px; }
+  .packchip { font-family: var(--font-hud); font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; padding: 1px 7px; margin-left: 6px; border-radius: var(--r-pill); color: var(--accent-text); background: rgba(var(--accent-rgb), .12); vertical-align: 1px; }
+  .vplan { width: min(560px, 92vw); max-height: 86vh; display: flex; flex-direction: column; }
+  .vwarn { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--signal-warn); margin: 0 0 10px; }
+  .vlines { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; margin-bottom: 10px; }
+  .vlines .k { display: inline-block; min-width: 90px; font-family: var(--font-hud); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .vsecs { overflow-y: auto; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; padding-right: 4px; margin-bottom: 12px; }
+  .vsec-h { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 4px 0; font-family: var(--font-hud); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--text); background: none; border: 0; cursor: pointer; text-align: left; }
+  .vsec-h.static { cursor: default; padding-left: 18px; }
+  .vsec-h :global(svg) { transform: rotate(-90deg); transition: transform 140ms ease; }
+  .vsec-h.open :global(svg) { transform: none; }
+  .vsec-h.off { color: var(--signal-warn); }
+  .vrow { display: flex; align-items: center; gap: 10px; font-size: 12.5px; padding: 3px 0 3px 18px; }
+  .vt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vv { font-family: var(--font-hud); font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+  .vv.off { color: var(--signal-warn); text-transform: none; font-family: inherit; font-size: 12px; }
+  .vv.dim { font-family: inherit; font-size: 11.5px; }
+  .btn-txt.mini { padding: 2px 9px; font-size: 11.5px; }
   .tabs { align-items: center; }
   .spacer { flex: 1; }
   .rt { font-size: 13px; font-weight: 600; }

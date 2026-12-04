@@ -8,12 +8,15 @@
   const t = $derived(store.task(p.id));
   // En "loader" (processors de Forge y NeoForge) el progreso va por pasos, no por bytes.
   const isLoader = $derived(t.stage === "loader");
+  // Cambio de versión: copiar mundos, bajar mods, aplicar (por pasos).
+  const isVersion = $derived(!!t.stage && ["vbackup", "vdownload", "vcommit"].includes(t.stage));
   const pct = $derived(
     !t.progress ? 0
+    : isVersion ? (t.progress.files_total > 0 ? Math.floor((t.progress.files_done / t.progress.files_total) * 100) : 0)
     : isLoader ? (t.progress.files_total > 0 ? Math.floor((Math.max(0, t.progress.files_done - 1) / t.progress.files_total) * 100) : 0)
     : t.progress.bytes_total > 0 ? Math.floor((t.progress.bytes_done / t.progress.bytes_total) * 100) : 0,
   );
-  const stageLabel = $derived(isLoader ? `${tr("INSTALANDO", "INSTALLING")} ${p.loader.toUpperCase()}` : t.stage === "pack" ? tr("DESCARGANDO MODPACK", "DOWNLOADING MODPACK") : t.stage === "import" ? tr("IMPORTANDO", "IMPORTING") : t.stage === "extract" ? tr("PREPARANDO", "PREPARING") : t.stage === "meta" || !t.progress ? tr("CONSULTANDO", "CHECKING") : tr("DESCARGANDO", "DOWNLOADING"));
+  const stageLabel = $derived(t.stage === "vbackup" ? tr("COPIANDO MUNDOS", "BACKING UP WORLDS") : t.stage === "vdownload" ? tr("BAJANDO MODS", "DOWNLOADING MODS") : t.stage === "vcommit" ? tr("CAMBIANDO VERSIÓN", "CHANGING VERSION") : isLoader ? `${tr("INSTALANDO", "INSTALLING")} ${p.loader.toUpperCase()}` : t.stage === "pack" ? tr("DESCARGANDO MODPACK", "DOWNLOADING MODPACK") : t.stage === "import" ? tr("IMPORTANDO", "IMPORTING") : t.stage === "extract" ? tr("PREPARANDO", "PREPARING") : t.stage === "meta" || !t.progress ? tr("CONSULTANDO", "CHECKING") : tr("DESCARGANDO", "DOWNLOADING"));
 </script>
 
 <div class="h-readout">
@@ -22,7 +25,9 @@
     {#if !compact}<span>RAM={(p.ramMb / 1024).toFixed(0)} GB</span><span class="dim">{p.loader.toUpperCase()}</span>{/if}
   {:else if t.state === "installing"}
     <span>{stageLabel} <span class="hot">● {pct}%</span></span>
-    {#if !compact && t.progress && isLoader}
+    {#if !compact && t.progress && isVersion}
+      <span>{t.progress.files_done}/{t.progress.files_total}</span>
+    {:else if !compact && t.progress && isLoader}
       <span>{tr("PASO", "STEP")} {t.progress.files_done}/{t.progress.files_total}</span>
       <span class="dim">{tr("PARCHEANDO MINECRAFT", "PATCHING MINECRAFT")}</span>
     {:else if !compact && t.progress}

@@ -402,6 +402,11 @@
           <div class="t">
             <span>{it.title}</span>
             {#if it.world}{@const wn = worldNames[it.world] ?? it.world}<span class="wchip" title={t(`Está en el mundo «${wn}»`, `It’s in the world “${wn}”`)}>{wn}</span>{/if}
+            {#if it.offByVersion && !it.enabled}
+              <span class="vmark" title={t(`Se apagó al cambiar de Minecraft ${it.offByVersion}: no tenía versión. Se vuelve a prender solo si un cambio de versión lo hace compatible.`, `Turned off when leaving Minecraft ${it.offByVersion}: it had no version. It turns back on by itself if a version change makes it compatible.`)}>{t("Apagado por versión", "Off by version")}</span>
+            {:else if it.updatedOff && !it.enabled}
+              <span class="vmark upd" title={t("El cambio de versión lo actualizó a una versión compatible. Sigue apagado, como lo tenías.", "The version change updated it to a compatible version. It’s still off, as you had it.")}>{t("Actualizado, apagado", "Updated, off")}</span>
+            {/if}
             {#if isLocal(it.projectId)}
               <span class="ext" title={externalNote(it)}>{t("Externo", "External")}</span>
             {:else}
@@ -510,10 +515,13 @@
   .mname { font-size: 12.5px; font-weight: 600; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .t { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .t span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .t > span:first-child { min-width: 60px; }
   .web { width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border-radius: 6px; color: var(--muted); opacity: 0; transition: opacity 140ms ease; flex: none; }
   .mod:hover .web, .web:focus-visible { opacity: 1; }
   .web:hover { color: var(--accent-text); background: rgba(255,255,255,.06); }
   .small { font-size: 11px; font-weight: 400; }
+  .vmark { flex: 0 1 auto; min-width: 0; font-family: var(--font-hud); font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; padding: 1px 7px; border-radius: var(--r-pill); color: var(--signal-warn); background: rgba(245,184,75,.1); border: 1px solid rgba(245,184,75,.35); cursor: help; white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+  .vmark.upd { color: var(--accent-text); background: rgba(var(--accent-rgb), .1); border-color: rgba(var(--accent-rgb), .35); }
   .ext { flex: none; font-family: var(--font-hud); font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; padding: 1px 7px; border-radius: var(--r-pill); color: var(--signal-ai-text); background: color-mix(in srgb, var(--signal-ai) 10%, transparent); border: 1px solid color-mix(in srgb, var(--signal-ai) 35%, transparent); cursor: help; }
   .vplain { font-family: var(--font-hud); font-size: 10.5px; padding-left: 10px; }
   .t .wchip { flex: none; max-width: 140px; font-size: 10px; font-weight: 600; padding: 1px 7px; border-radius: var(--r-pill); color: var(--muted); background: rgba(255,255,255,.05); border: 1px solid var(--line-soft); }

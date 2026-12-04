@@ -10,7 +10,7 @@ export interface Profile {
   /** `mc:<textura>`, `custom:<n>` o null (inicial). */
   icon: string | null;
   /** Modpack del que salió el perfil. */
-  pack?: { source: string; projectId: string | null; versionId: string | null } | null;
+  pack?: { source: string; projectId: string | null; versionId: string | null; versionNumber?: string | null } | null;
   ramMb: number;
   /** Usa la memoria de los ajustes generales. */
   memGlobal?: boolean;
@@ -330,6 +330,42 @@ export interface ContentItem {
   published: string | null;
   /** Data packs: carpeta del mundo (dentro de saves/). */
   world?: string;
+  /** Lo apagó un cambio de versión (la versión de Minecraft de antes). */
+  offByVersion?: string;
+  /** Estaba apagado y un cambio de versión lo actualizó. */
+  updatedOff?: boolean;
+}
+
+/** Un ítem en el plan de cambio de versión. */
+export interface VChange {
+  id: string;
+  world: string | null;
+  title: string;
+  kind: ContentKind;
+  from: string;
+  to: string | null;
+  toId: string | null;
+  reason: string | null;
+}
+export interface VPlan {
+  profileId: string;
+  fromMc: string;
+  toMc: string;
+  downgrade: boolean;
+  loader: string;
+  loaderFrom: string | null;
+  loaderTo: string | null;
+  javaReset: number | null;
+  javaNeeded: number;
+  update: VChange[];
+  reenable: VChange[];
+  updatedOff: VChange[];
+  maybeBroken: VChange[];
+  disable: VChange[];
+  keep: VChange[];
+  worlds: number;
+  worldsBytes: number;
+  contentSig: string;
 }
 
 export interface VersionOpt {
@@ -533,6 +569,8 @@ export const api = {
     (await b).invoke<ServerListingPage>("servers_search", { query, offset, filters }),
   worldsList: async (profileId: string) => (await b).invoke<WorldsView>("worlds_list", { profileId }),
   openWorldsDir: async (profileId: string) => (await b).invoke<void>("open_worlds_dir", { profileId }),
+  versionChangePlan: async (profileId: string, toMc: string) => (await b).invoke<VPlan>("version_change_plan", { profileId, toMc }),
+  versionChangeApply: async (plan: VPlan) => (await b).invoke<void>("version_change_apply", { plan }),
   backupsList: async (profileId: string) => (await b).invoke<Backup[]>("backups_list", { profileId }),
   backupCreate: async (profileId: string, world: string) => (await b).invoke<Backup>("backup_create", { profileId, world }),
   backupRestore: async (profileId: string, world: string, id: string, toProfile?: string) =>

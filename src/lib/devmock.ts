@@ -58,6 +58,10 @@ function mockUpdates(pid: string): ContentUpdate[] {
     { projectId: "local:mod:mi-mod-1.2.jar", versionId: "", title: "Mi Mod", versionNumber: "1.2", kind: "mod", file: "mi-mod-1.2.jar", iconUrl: null, enabled: true, dependency: false, author: "Mauri", published: null },
     { projectId: "local:mod:cosa-rara.jar", versionId: "", title: "cosa-rara", versionNumber: "", kind: "mod", file: "cosa-rara.jar", iconUrl: null, enabled: false, dependency: false, author: null, published: null },
   ]);
+  // Dos marcas de cambio de versión (Lithium apagado por versión, Fabric API actualizado y apagado).
+  const sv = content.get("survival")!;
+  sv[1] = { ...sv[1], enabled: false, offByVersion: "1.21.1" };
+  sv[2] = { ...sv[2], enabled: false, updatedOff: true };
 }
 
 // Modpacks de ejemplo (íconos y galería en SVG generado)
@@ -443,6 +447,38 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return undefined as T;
     case "content_list":
       return (content.get(String(args.profileId)) ?? []) as T;
+    case "version_change_plan": {
+      await wait(900);
+      const p = profiles.find((x) => x.id === args.profileId)!;
+      const to = String(args.toMc);
+      const c = (title: string, from: string, toV: string | null, reason: string | null = null, kind = "mod") =>
+        ({ id: title.toLowerCase().replace(/\W+/g, "-"), world: null, title, kind, from, to: toV, toId: toV, reason });
+      const down = to < p.mcVersion;
+      return {
+        profileId: p.id, fromMc: p.mcVersion, toMc: to, downgrade: down, loader: p.loader, loaderFrom: p.loaderVersion, loaderTo: p.loader === "vanilla" ? null : "0.17.2",
+        javaReset: down ? null : 17, javaNeeded: 21,
+        update: [c("Sodium", "0.6.13", "0.7.3"), c("Lithium", "0.15.3", "0.20.1"), c("Fabric API", "0.119.4", "0.138.4"), c("Mod Menu", "13.0.4", "16.0.1")],
+        reenable: [c("Iris Shaders", "1.8.8", null)],
+        updatedOff: [c("AmbientSounds", "6.3.11", "6.3.1"), c("NoisiumForked", "2.8.5", "2.8.1")],
+        maybeBroken: [c("Faithful 32x", "", null, null, "resourcepack")],
+        disable: [c("Iris Extension", "1.0.3", null, `sin versión para ${to}`), c("mod-viejo.jar", "", null, "no declara versión"), c("Extension Addon", "2.1", null, "necesita Iris Extension")],
+        keep: [c("Cloth Config", "15", null)], worlds: 3, worldsBytes: 1.3e9, contentSig: "abc",
+      } as T;
+    }
+    case "version_change_apply": {
+      const plan = args.plan as { profileId: string; toMc: string };
+      state({ id: plan.profileId, state: "installing" });
+      for (const [stage, n] of [["vbackup", 3], ["vdownload", 7], ["vcommit", 1]] as const) {
+        for (let i = 0; i <= n; i++) {
+          await wait(250);
+          emit("install-progress", { id: plan.profileId, stage, progress: { bytes_done: 0, bytes_total: 0, files_done: i, files_total: n } } as unknown as InstallEvent);
+        }
+      }
+      const pr = profiles.find((x) => x.id === plan.profileId)!;
+      pr.mcVersion = plan.toMc;
+      state({ id: plan.profileId, state: "stopped" });
+      return undefined as T;
+    }
     case "content_remove": {
       const pid = String(args.profileId);
       content.set(pid, (content.get(pid) ?? []).filter((i) => i.projectId !== args.projectId));

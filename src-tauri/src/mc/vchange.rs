@@ -64,7 +64,8 @@ pub struct VPlan {
     pub worlds: usize,
     pub worlds_bytes: u64,
     /// Firma de `content.json` al armar el plan: si cambió, `apply` pide revisar de nuevo.
-    pub content_sig: u64,
+    /// (Texto: un u64 en JSON pierde precisión en JavaScript.)
+    pub content_sig: String,
 }
 
 /// Lo que se necesita de cada versión candidata.
@@ -149,11 +150,11 @@ pub fn is_downgrade(from: &str, to: &str, manifest_order: &[String]) -> bool {
 }
 
 /// Firma barata de `content.json` (para saber si cambió entre el plan y aplicarlo).
-pub fn content_sig(paths: &Paths, profile: &str) -> u64 {
+pub fn content_sig(paths: &Paths, profile: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     std::fs::read(paths.instance_dir(profile).join("content.json")).unwrap_or_default().hash(&mut h);
-    h.finish()
+    format!("{:016x}", h.finish())
 }
 
 async fn candidates(http: &reqwest::Client, it: &Item, target: &Profile) -> Result<Vec<Cand>> {

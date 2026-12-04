@@ -1304,6 +1304,12 @@ pub async fn version_change_apply(app: AppHandle, state: State<'_, AppState>, pl
     let emit = install_emitter(&app);
     let pid = id.clone();
     let on = move |stage: &'static str, done: u64, total: u64| {
+        // Etapas propias: el front las muestra por pasos (no por bytes).
+        let stage = match stage {
+            "backup" => "vbackup",
+            "download" => "vdownload",
+            _ => "vcommit",
+        };
         emit(install::InstallEvent { id: pid.clone(), stage, progress: crate::mc::download::Progress { bytes_done: 0, bytes_total: 0, files_done: done, files_total: total } });
     };
     let result = crate::mc::vchange::apply(&state.http, &state.paths, &plan, &on).await;
