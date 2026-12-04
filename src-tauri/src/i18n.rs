@@ -39,6 +39,11 @@ pub fn system_language() -> &'static str {
 
 /// Mensajes del backend: español (como está en el código) → inglés. Mismo orden de `{…}`.
 const TABLE: &[(&str, &str)] = &[
+    // Copias de mundos
+    ("No existe el mundo {}", "The world {} doesn't exist"),
+    ("No se pudo copiar el mundo {}", "Couldn't copy the world {}"),
+    ("No se encontró la copia", "The backup wasn't found"),
+    ("No se pudo restaurar la copia", "Couldn't restore the backup"),
     // Cuentas y login
     ("No se pudo abrir el Administrador de credenciales", "Couldn't open the Credential Manager"),
     ("No se pudo guardar la sesión en el Administrador de credenciales", "Couldn't save the session in the Credential Manager"),

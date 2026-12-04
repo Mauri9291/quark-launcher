@@ -21,6 +21,9 @@ pub struct Usage {
     pub runtimes: u64,
     /// Lo que se puede borrar sin perder nada (se vuelve a armar o bajar).
     pub caches: u64,
+    /// Copias de mundos (todas) y, de eso, las de perfiles que ya no existen.
+    pub backups: u64,
+    pub backups_orphaned: u64,
 }
 
 /// Cachés que se pueden borrar: se rehacen solas. `cache/icons` (texturas sacadas del juego)
@@ -46,6 +49,8 @@ pub fn usage(paths: &Paths) -> Usage {
         assets: dir_size(&paths.assets()),
         runtimes: dir_size(&paths.runtimes()),
         caches: CACHES.iter().map(|c| dir_size(&cache.join(c))).sum(),
+        backups: super::backups::total_size(paths, None),
+        backups_orphaned: super::backups::orphans(paths).iter().map(|id| super::backups::total_size(paths, Some(id))).sum(),
     }
 }
 

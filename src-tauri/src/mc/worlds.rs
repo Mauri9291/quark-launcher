@@ -108,6 +108,11 @@ fn play_secs(dir: &Path) -> u64 {
     ticks / 20
 }
 
+/// Nombre visible de un mundo (`LevelName`), o la carpeta si no se puede leer.
+pub fn display_name(dir: &Path, folder: &str) -> String {
+    read_world(dir, folder.to_string()).name
+}
+
 fn read_world(dir: &Path, folder: String) -> World {
     let level = dir.join("level.dat");
     let mtime = std::fs::metadata(&level)

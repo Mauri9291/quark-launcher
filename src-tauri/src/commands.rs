@@ -317,12 +317,16 @@ pub async fn upload_profile_icon(state: State<'_, AppState>, id: String, data: S
 }
 
 #[tauri::command]
-pub fn delete_profile(state: State<AppState>, id: String) -> Res<()> {
+pub fn delete_profile(state: State<AppState>, id: String, with_backups: Option<bool>) -> Res<()> {
     if state.busy.lock().unwrap().contains(&id) {
         return Err(loc("El perfil está en uso: cerrá el juego primero".into()));
     }
     state.logs.lock().unwrap().remove(&id);
-    profiles::delete(&state.paths, &id).map_err(err)
+    profiles::delete(&state.paths, &id).map_err(err)?;
+    if with_backups.unwrap_or(false) {
+        crate::mc::backups::delete_all(&state.paths, &id).map_err(err)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1278,6 +1282,82 @@ pub fn open_worlds_dir(state: State<AppState>, profile_id: String) -> Res<()> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     std::process::Command::new("explorer").arg(&dir).spawn().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Copias de mundos
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupProgress {
+    profile_id: String,
+    world: String,
+    done: u64,
+    total: u64,
+}
+
+#[tauri::command]
+pub fn backups_list(state: State<AppState>, profile_id: String) -> Vec<crate::mc::backups::Backup> {
+    crate::mc::backups::list(&state.paths, &profile_id)
+}
+
+/// Copia un mundo ahora (con el juego cerrado: si no, el mundo puede estar a medio guardar).
+#[tauri::command]
+pub async fn backup_create(app: AppHandle, state: State<'_, AppState>, profile_id: String, world: String) -> Res<crate::mc::backups::Backup> {
+    idle(&state, &profile_id)?;
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let (pid, w) = (profile_id.clone(), world.clone());
+        crate::mc::backups::create(&paths, &profile_id, &world, "manual", None, &|done, total| {
+            let _ = app.emit("backup-progress", BackupProgress { profile_id: pid.clone(), world: w.clone(), done, total });
+        })
+        .map_err(err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Restaura una copia como mundo nuevo, en el mismo perfil o en otro. Devuelve la carpeta nueva.
+#[tauri::command]
+pub async fn backup_restore(state: State<'_, AppState>, profile_id: String, world: String, id: String, to_profile: Option<String>) -> Res<String> {
+    let to = to_profile.unwrap_or_else(|| profile_id.clone());
+    idle(&state, &to)?;
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || crate::mc::backups::restore(&paths, &profile_id, &world, &id, &to).map_err(err))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn backup_delete(state: State<'_, AppState>, profile_id: String, world: String, id: String) -> Res<()> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || crate::mc::backups::delete(&paths, &profile_id, &world, &id).map_err(err))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn open_backup_dir(state: State<AppState>, profile_id: String, world: String, id: String) -> Res<()> {
+    let dir = crate::mc::backups::dir_of(&state.paths, &profile_id, &world, &id).map_err(err)?;
+    std::process::Command::new("explorer").arg(&dir).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Borra las copias de perfiles que ya no existen. Devuelve los bytes liberados.
+#[tauri::command]
+pub async fn backups_clear_orphans(state: State<'_, AppState>) -> Res<u64> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut freed = 0;
+        for id in crate::mc::backups::orphans(&paths) {
+            freed += crate::mc::backups::total_size(&paths, Some(&id));
+            crate::mc::backups::delete_all(&paths, &id).map_err(err)?;
+        }
+        Ok(freed)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
