@@ -149,12 +149,14 @@
     }
   }
 
-  const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-  /** 2026-09-15 → "15 sep 2026" */
+  const MONTHS_ES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  /** 2026-09-15 → "15 sep 2026" / "Sep 15, 2026" */
   function fecha(d: string | null): string {
     if (!d) return "";
     const [y, m, day] = d.split("-");
-    return `${Number(day)} ${MONTHS[Number(m) - 1] ?? ""} ${y}`;
+    const i = Number(m) - 1;
+    return t(`${Number(day)} ${MONTHS_ES[i] ?? ""} ${y}`, `${MONTHS_EN[i] ?? ""} ${Number(day)}, ${y}`);
   }
   $effect(() => {
     void p.id;
@@ -415,7 +417,7 @@
           </div>
           {#if up?.blocked}
             <div class="mod-blk" title={t(`La más nueva (${up.blocked}). Quark no la ofrece para no romper el perfil.`, `The newest (${up.blocked}). Quark doesn’t offer it so the profile doesn’t break.`)}>
-              <Icon name="warn" size={12} />Sin actualización compatible
+              <Icon name="warn" size={12} />{t("Sin actualización compatible", "No compatible update")}
             </div>
           {:else if up}
             <button class="mod-up" disabled={busy[key(it)] || locked} onclick={() => setVersion(it, up.versionId, true)} title={up.skipped ? t(`Actualizar a ${up.versionNumber}. Se salteó la ${up.skipped}.`, `Update to ${up.versionNumber}. Skipped ${up.skipped}.`) : t(`Actualizar a ${up.versionNumber}`, `Update to ${up.versionNumber}`)}>

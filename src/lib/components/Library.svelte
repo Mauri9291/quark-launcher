@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from "$lib/i18n.svelte";
+  import { i18n, t } from "$lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import ProfileIcon from "./ProfileIcon.svelte";
   import ProfileStats from "./ProfileStats.svelte";
@@ -141,7 +141,7 @@
     });
   });
 
-  const fmtDate = (ms: number) => new Date(ms).toLocaleDateString("es-AR", { day: "numeric", month: "short" });
+  const fmtDate = (ms: number) => new Date(ms).toLocaleDateString(i18n.lang === "en" ? "en-US" : "es-AR", { day: "numeric", month: "short" });
 </script>
 
 <section class="view">
